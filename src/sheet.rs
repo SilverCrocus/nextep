@@ -10,7 +10,7 @@ use crate::icons::Icon;
 #[component]
 pub fn BottomSheet(
     open: RwSignal<bool>,
-    #[prop(into)] title: String,
+    #[prop(into)] title: Signal<String>,
     children: ChildrenFn,
 ) -> impl IntoView {
     let nav = nav();
@@ -27,10 +27,10 @@ pub fn BottomSheet(
         <Show when=move || open.get()>
             <div class="bs-root">
                 <button class="bs-scrim" aria-label="Close" on:click=move |_| close()></button>
-                <div class="bs" role="dialog" aria-label=title.clone()>
+                <div class="bs" role="dialog" aria-label=move || title.get()>
                     <span class="bs-handle"></span>
                     <div class="bs-head">
-                        <h2 class="bs-title">{title.clone()}</h2>
+                        <h2 class="bs-title">{move || title.get()}</h2>
                         <button class="icon bs-close" aria-label="Close" on:click=move |_| close()>
                             <Icon name="close" size=20/>
                         </button>
@@ -93,7 +93,7 @@ pub fn SheetSelect(
             <span class="select-value">{current}</span>
             <Icon name="chevron-down" size=18/>
         </button>
-        <BottomSheet open title>
+        <BottomSheet open title=Signal::stored(title)>
             <div class="bs-options">
                 {move || {
                     options

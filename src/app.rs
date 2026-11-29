@@ -70,6 +70,16 @@ pub struct Nav {
     /// Open bottom sheets, newest last. Android's back gesture closes these
     /// before the page underneath.
     sheets: StoredValue<Vec<RwSignal<bool>>>,
+    /// The short message at the bottom of the screen, if any.
+    toast: RwSignal<Option<Toast>>,
+}
+
+/// "Marked S04E07 watched · Undo": a message that goes away on its own.
+#[derive(Clone)]
+pub struct Toast {
+    id: u32,
+    text: String,
+    undo: Option<Callback<()>>,
 }
 
 impl Nav {
@@ -147,6 +157,54 @@ impl Nav {
 
     pub fn data_changed(&self) {
         self.changed.update(|n| *n += 1);
+    }
+
+    /// Shows a message for a few seconds, with an Undo button when given.
+    pub fn toast(&self, text: impl Into<String>, undo: Option<Callback<()>>) {
+        let toast = self.toast;
+        let id = toast.with_untracked(|t| t.as_ref().map_or(0, |t| t.id)) + 1;
+        toast.set(Some(Toast {
+            id,
+            text: text.into(),
+            undo,
+        }));
+        spawn_local(async move {
+            TimeoutFuture::new(6000).await;
+            if toast.with_untracked(|t| t.as_ref().is_some_and(|t| t.id == id)) {
+                toast.set(None);
+            }
+        });
+    }
+
+    /// After an episode is marked watched: "Marked S04E07 watched", with an
+    /// Undo that takes that play back off Trakt. `after` runs once it has.
+    pub fn marked_watched(
+        &self,
+        code: String,
+        show_id: Option<u64>,
+        episode_id: u64,
+        after: Option<Callback<()>>,
+    ) {
+        let nav = *self;
+        let message = format!("Marked {code} watched");
+        let undo = Callback::new(move |_| {
+            nav.toast.set(None);
+            let code = code.clone();
+            spawn_local(async move {
+                match api::unmark_watched(show_id, episode_id, false).await {
+                    Ok(()) => {
+                        nav.data_changed();
+                        if let Some(after) = after {
+                            after.run(());
+                        }
+                        nav.toast(format!("{code} is unwatched again"), None);
+                    }
+                    Err(e) if e == NOT_SIGNED_IN => nav.on_signed_out.run(()),
+                    Err(e) => nav.toast(format!("Couldn't undo: {e}"), None),
+                }
+            });
+        });
+        self.toast(message, Some(undo));
     }
 
     pub fn refresh(&self) {
@@ -376,6 +434,7 @@ fn Main(on_signed_out: Callback<()>, version: RwSignal<String>) -> impl IntoView
         on_signed_out,
         preview: StoredValue::new(None),
         sheets,
+        toast: RwSignal::new(None),
     };
     provide_context(nav);
     // Coming back to the app (e.g. from Stremio) refreshes the current tab.
@@ -577,7 +636,30 @@ fn Main(on_signed_out: Callback<()>, version: RwSignal<String>) -> impl IntoView
                     .collect_view()}
             </nav>
             <For each=overlay_stack key=|entry| *entry children=render_overlay/>
+            <ToastBar/>
         </main>
+    }
+}
+
+#[component]
+fn ToastBar() -> impl IntoView {
+    let nav = nav();
+    move || {
+        nav.toast.get().map(|t| {
+            view! {
+                <div class="toast" class:over-page=move || !nav.overlays.get().is_empty() role="status">
+                    <span class="toast-text">{t.text}</span>
+                    {t.undo
+                        .map(|undo| {
+                            view! {
+                                <button class="toast-undo" on:click=move |_| undo.run(())>
+                                    "Undo"
+                                </button>
+                            }
+                        })}
+                </div>
+            }
+        })
     }
 }
 

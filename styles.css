@@ -208,6 +208,15 @@ textarea {
   font: inherit;
 }
 
+/* No grey scrollbars on any scrolling area. This WebView ignores
+   scrollbar-width, so hide them the WebKit way; the page's own scrollbar is
+   turned off in MainActivity. */
+::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
 :focus-visible {
   outline: 2px solid var(--hi);
   outline-offset: 2px;
@@ -528,7 +537,6 @@ textarea {
   margin: 0 -20px 16px;
   padding: 0 20px;
   overflow-x: auto;
-  scrollbar-width: none;
 }
 
 .chip {
@@ -1753,7 +1761,6 @@ textarea {
   margin: 0 -20px 10px;
   padding: 0 20px;
   overflow-x: auto;
-  scrollbar-width: none;
 }
 
 .season-tab {
@@ -1846,8 +1853,53 @@ textarea {
 .watched {
   display: grid;
   place-items: center;
+  flex: none;
   width: 40px;
+  height: 40px;
+  border-radius: 50%;
   color: var(--coral);
+}
+
+/* ==== Toast: "Marked S04E07 watched · Undo" ==== */
+
+.toast {
+  position: fixed;
+  z-index: 45;
+  left: 16px;
+  right: 16px;
+  bottom: calc(96px + env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 6px 6px 6px 16px;
+  border: 1px solid var(--outline);
+  border-radius: 16px;
+  background: var(--raised);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  animation: toast-in 200ms var(--ease-out);
+}
+
+/* On a page over the tabs, there's no nav bar to clear. */
+.toast.over-page {
+  bottom: calc(20px + env(safe-area-inset-bottom));
+}
+
+.toast-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.toast-undo {
+  flex: none;
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 12px;
+  font-weight: 800;
+  color: var(--text);
+  background: var(--surface);
 }
 
 .credits {
@@ -1971,7 +2023,6 @@ textarea {
   scroll-snap-type: x proximity;
   /* Snap cards to the content edge, not the screen edge. */
   scroll-padding: 0 20px;
-  scrollbar-width: none;
 }
 
 .shelf-card {
@@ -2453,6 +2504,13 @@ textarea {
 }
 
 /* ==== Motion ==== */
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
 
 @keyframes fade-in {
   from { opacity: 0; }

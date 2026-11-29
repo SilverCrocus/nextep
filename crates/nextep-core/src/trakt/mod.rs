@@ -122,7 +122,8 @@ impl TraktClient {
 
     /// Every show the user has watched at least one episode of.
     pub async fn watched_shows(&self) -> Result<Vec<WatchedShow>> {
-        send_json(self.authed(Method::GET, "/sync/watched/shows?extended=noseasons,full")?).await
+        self.all_pages("/sync/watched/shows?extended=noseasons,full")
+            .await
     }
 
     /// Watched/aired counts and the next aired episode to watch for one show,
@@ -178,7 +179,7 @@ impl TraktClient {
     }
 
     pub async fn watchlist_shows(&self) -> Result<Vec<WatchlistShow>> {
-        send_json(self.authed(Method::GET, "/sync/watchlist/shows?extended=full")?).await
+        self.all_pages("/sync/watchlist/shows?extended=full").await
     }
 
     pub async fn mark_episode_watched(
@@ -193,6 +194,19 @@ impl TraktClient {
             }]
         });
         self.post("/sync/history", body).await
+    }
+
+    /// The plays of one episode, newest first.
+    pub async fn episode_plays(&self, episode_trakt_id: u64) -> Result<Vec<HistoryEntry>> {
+        self.all_pages(&format!("/sync/history/episodes/{episode_trakt_id}"))
+            .await
+    }
+
+    /// Removes plays from the history by their history ids (not the
+    /// episodes' ids), so other plays of the same episode stay.
+    pub async fn remove_plays(&self, history_ids: &[u64]) -> Result<()> {
+        self.post("/sync/history/remove", json!({ "ids": history_ids }))
+            .await
     }
 
     pub async fn add_to_watchlist(&self, show_trakt_id: u64) -> Result<()> {
@@ -210,20 +224,8 @@ impl TraktClient {
     /// Shows hidden in one of Trakt's hidden sections (`progress_watched`,
     /// `dropped`, ...), across all pages.
     pub async fn hidden_shows(&self, section: &str) -> Result<Vec<HiddenShow>> {
-        const PAGE_SIZE: usize = 250;
-        let mut all = Vec::new();
-        for page in 1..=20 {
-            let path = format!(
-                "/users/hidden/{section}?type=show&extended=full&limit={PAGE_SIZE}&page={page}"
-            );
-            let batch: Vec<HiddenShow> = send_json(self.authed(Method::GET, &path)?).await?;
-            let last = batch.len() < PAGE_SIZE;
-            all.extend(batch);
-            if last {
-                break;
-            }
-        }
-        Ok(all)
+        self.all_pages(&format!("/users/hidden/{section}?type=show&extended=full"))
+            .await
     }
 
     pub async fn hide_show(&self, section: &str, show_trakt_id: u64) -> Result<()> {
@@ -242,11 +244,11 @@ impl TraktClient {
     // ---- movies -----------------------------------------------------------
 
     pub async fn watched_movies(&self) -> Result<Vec<WatchedMovie>> {
-        send_json(self.authed(Method::GET, "/sync/watched/movies?extended=full")?).await
+        self.all_pages("/sync/watched/movies?extended=full").await
     }
 
     pub async fn watchlist_movies(&self) -> Result<Vec<WatchlistMovie>> {
-        send_json(self.authed(Method::GET, "/sync/watchlist/movies?extended=full")?).await
+        self.all_pages("/sync/watchlist/movies?extended=full").await
     }
 
     pub async fn movie(&self, movie_trakt_id: u64) -> Result<Movie> {
@@ -303,7 +305,7 @@ impl TraktClient {
     // ---- lists ------------------------------------------------------------
 
     pub async fn my_lists(&self) -> Result<Vec<TraktList>> {
-        send_json(self.authed(Method::GET, "/users/me/lists")?).await
+        self.all_pages("/users/me/lists").await
     }
 
     /// New lists are private.
@@ -328,8 +330,10 @@ impl TraktClient {
 
     /// The shows and movies on a list.
     pub async fn list_items(&self, list_id: u64) -> Result<Vec<ListItem>> {
-        let path = format!("/users/me/lists/{list_id}/items/show,movie?extended=full&limit=all");
-        send_json(self.authed(Method::GET, &path)?).await
+        self.all_pages(&format!(
+            "/users/me/lists/{list_id}/items/show,movie?extended=full"
+        ))
+        .await
     }
 
     pub async fn add_to_list(&self, list_id: u64, item: ItemId) -> Result<()> {
@@ -445,6 +449,34 @@ impl TraktClient {
         self.http.post(format!("{}{path}", self.auth_url))
     }
 
+    /// Every page of a list. Trakt pages lists (100 items unless asked for
+    /// more, 250 at most, even for `limit=all`) and says how many pages there
+    /// are, so reading only the first page quietly drops the rest.
+    async fn all_pages<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>> {
+        let sep = if path.contains('?') { '&' } else { '?' };
+        let mut all = Vec::new();
+        for page in 1..=MAX_PAGES {
+            let url = format!("{path}{sep}limit={PAGE_SIZE}&page={page}");
+            let res = check(self.authed(Method::GET, &url)?.send().await?).await?;
+            let page_count = res
+                .headers()
+                .get("x-pagination-page-count")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<u32>().ok());
+            let batch: Vec<T> = read_json(res).await?;
+            let done = match page_count {
+                Some(count) => page >= count,
+                None => batch.len() < PAGE_SIZE,
+            };
+            let empty = batch.is_empty();
+            all.extend(batch);
+            if done || empty {
+                break;
+            }
+        }
+        Ok(all)
+    }
+
     fn authed(&self, method: Method, path: &str) -> Result<RequestBuilder> {
         let token = self.token.as_ref().ok_or(Error::NotAuthenticated)?;
         Ok(self
@@ -454,6 +486,11 @@ impl TraktClient {
             .bearer_auth(&token.access_token))
     }
 }
+
+/// Trakt's largest page.
+const PAGE_SIZE: usize = 250;
+/// 10,000 items; a guard against a page count that never ends.
+const MAX_PAGES: u32 = 40;
 
 async fn check(res: reqwest::Response) -> Result<reqwest::Response> {
     let status = res.status();
@@ -470,7 +507,10 @@ async fn check(res: reqwest::Response) -> Result<reqwest::Response> {
 }
 
 async fn send_json<T: DeserializeOwned>(req: RequestBuilder) -> Result<T> {
-    let res = check(req.send().await?).await?;
+    read_json(check(req.send().await?).await?).await
+}
+
+async fn read_json<T: DeserializeOwned>(res: reqwest::Response) -> Result<T> {
     let status = res.status().as_u16();
     let body = res.bytes().await?;
     // Say what came back rather than just "EOF while parsing".
@@ -513,5 +553,72 @@ mod tests {
             client.watched_shows().await,
             Err(Error::NotAuthenticated)
         ));
+    }
+
+    /// A stand-in for Trakt that serves a list in `pages` pages, the way Trakt
+    /// does (with the page count in a header), and records the requests.
+    async fn paged_server(pages: u32) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0; 4096];
+                let n = socket.read(&mut buf).await.unwrap();
+                let request = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = request.split_whitespace().nth(1).unwrap_or("").to_string();
+                let page: u32 = path
+                    .split("page=")
+                    .nth(1)
+                    .and_then(|p| p.split('&').next())
+                    .and_then(|p| p.parse().ok())
+                    .unwrap_or(1);
+                log.lock().unwrap().push(path);
+                let body = format!(
+                    r#"[{{"plays": 1, "last_watched_at": null, "movie": {{"title": "Page {page}", "ids": {{"trakt": {page}}}}}}}]"#
+                );
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nx-pagination-page-count: {pages}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        (url, seen)
+    }
+
+    fn signed_in(url: &str) -> TraktClient {
+        let mut client = TraktClient::new("id").with_base_url(url);
+        client.set_token(Some(Token {
+            access_token: "token".into(),
+            refresh_token: "refresh".into(),
+            token_type: "bearer".into(),
+            expires_in: 7_776_000,
+            created_at: 0,
+            scope: None,
+        }));
+        client
+    }
+
+    #[tokio::test]
+    async fn reads_every_page_of_a_list() {
+        let (url, seen) = paged_server(3).await;
+        let movies = signed_in(&url).watched_movies().await.unwrap();
+        let titles: Vec<_> = movies
+            .iter()
+            .map(|m| m.movie.title.clone().unwrap())
+            .collect();
+        assert_eq!(titles, ["Page 1", "Page 2", "Page 3"]);
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 3);
+        assert!(
+            seen[0].ends_with("extended=full&limit=250&page=1"),
+            "{}",
+            seen[0]
+        );
+        assert!(seen[2].ends_with("&page=3"), "{}", seen[2]);
     }
 }

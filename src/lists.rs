@@ -480,7 +480,7 @@ pub fn ListSheet(open: RwSignal<bool>, id: u64, #[prop(optional)] movie: bool) -
     });
 
     view! {
-        <BottomSheet open title="Add to list">
+        <BottomSheet open title=Signal::stored("Add to list".to_string())>
             <div class="picker">
                 {move || error.get().map(|e| view! { <p class="warn">{e}</p> })}
                 {move || match entries.get() {

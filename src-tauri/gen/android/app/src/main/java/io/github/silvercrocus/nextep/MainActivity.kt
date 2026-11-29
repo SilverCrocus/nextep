@@ -22,6 +22,11 @@ class MainActivity : TauriActivity() {
   // WebView has its own, which turns the insets into the page's safe-area
   // padding, and it still receives them.
   override fun onWebViewCreate(webView: WebView) {
+    // Android draws the page's own scrollbar (a grey bar at the right edge
+    // while scrolling); the CSS can't hide that one.
+    webView.isVerticalScrollBarEnabled = false
+    webView.isHorizontalScrollBarEnabled = false
+
     // The WebView only gets its parent once it's set as the content view.
     webView.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
       override fun onViewAttachedToWindow(v: View) {
