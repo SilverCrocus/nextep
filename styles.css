@@ -1521,6 +1521,13 @@ textarea {
   text-overflow: ellipsis;
 }
 
+/* Room for "Mark watched" and "Watchlist" beside it on the movie page. */
+.action-btn.icon-only {
+  flex: none;
+  width: 52px;
+  padding: 0;
+}
+
 .action-btn.watch {
   border-color: var(--coral);
   color: var(--coral-ink);

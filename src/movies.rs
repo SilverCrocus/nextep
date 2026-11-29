@@ -352,9 +352,8 @@ pub fn MoviePage(movie_id: u64) -> impl IntoView {
                                     <Icon name=if d.on_watchlist { "check" } else { "plus" } size=18/>
                                     <span>"Watchlist"</span>
                                 </button>
-                                <button class="action-btn" aria-label="Add to list" on:click=move |_| lists_open.set(true)>
-                                    <Icon name="list-plus" size=18/>
-                                    <span>"List"</span>
+                                <button class="action-btn icon-only" aria-label="Add to list" on:click=move |_| lists_open.set(true)>
+                                    <Icon name="list-plus" size=20/>
                                 </button>
                             </div>
                             {movie.overview.clone().map(|o| view! { <p class="overview">{o}</p> })}
