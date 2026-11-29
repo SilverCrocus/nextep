@@ -357,7 +357,7 @@ fn about(minutes: u32) -> String {
     }
 }
 
-/// Where to watch: the first two services, the rest behind "+N".
+/// Where to watch: the first service, the rest behind "+N", so it stays on one line.
 #[component]
 pub fn WatchOn(providers: Vec<Provider>) -> impl IntoView {
     if providers.is_empty() {
@@ -369,7 +369,7 @@ pub fn WatchOn(providers: Vec<Provider>) -> impl IntoView {
         <div class="watch-on">
             <span class="watch-on-label">"Watch on"</span>
             {move || {
-                let shown = if all.get() { total } else { total.min(2) };
+                let shown = if all.get() { total } else { total.min(1) };
                 providers
                     .iter()
                     .take(shown)
@@ -385,15 +385,15 @@ pub fn WatchOn(providers: Vec<Provider>) -> impl IntoView {
                     .collect_view()
             }}
             {move || {
-                (!all.get() && total > 2)
+                (!all.get() && total > 1)
                     .then(|| {
                         view! {
                             <button
                                 class="provider-more"
-                                aria-label=format!("Show {} more services", total - 2)
+                                aria-label=format!("Show {} more services", total - 1)
                                 on:click=move |_| all.set(true)
                             >
-                                {format!("+{}", total - 2)}
+                                {format!("+{}", total - 1)}
                             </button>
                         }
                     })
