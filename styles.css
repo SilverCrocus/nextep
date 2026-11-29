@@ -357,6 +357,10 @@ select {
 .card {
   display: flex;
   flex-direction: column;
+  /* The WebView lays out a flex <button>'s children at flex-start, which
+     sizes .card-title to its full text and stops the ellipsis. A long title
+     then widens the page and pushes the fixed bottom nav off-screen. */
+  align-items: stretch;
   gap: 4px;
   min-width: 0;
   padding: 0;
