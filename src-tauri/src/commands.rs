@@ -189,6 +189,41 @@ pub async fn mark_watched(
     Ok(())
 }
 
+/// Takes an episode back off the history: only its latest play (`all`
+/// false: undoing a mark just made, so a rewatch stays a rewatch), or every
+/// play, so it's unwatched again.
+#[tauri::command]
+pub async fn unmark_watched(
+    state: State<'_, AppState>,
+    episode_id: u64,
+    show_id: Option<u64>,
+    all: bool,
+) -> Result<(), String> {
+    let client = state.signed_in_client().await?;
+    let plays = client
+        .episode_plays(episode_id)
+        .await
+        .map_err(to_ui_error)?;
+    let ids: Vec<u64> = if all {
+        plays.iter().map(|p| p.id).collect()
+    } else {
+        plays
+            .iter()
+            .max_by_key(|p| p.watched_at)
+            .map(|p| p.id)
+            .into_iter()
+            .collect()
+    };
+    if !ids.is_empty() {
+        client.remove_plays(&ids).await.map_err(to_ui_error)?;
+    }
+    if let Some(show_id) = show_id {
+        state.mark_progress_stale(show_id).await;
+    }
+    state.invalidate().await;
+    Ok(())
+}
+
 /// Saves the label on Trakt (see `nextep_core::labels`). `None` puts the
 /// show back to watching.
 #[tauri::command]
@@ -1561,11 +1596,12 @@ pub struct Totals {
     minutes: u64,
 }
 
-/// Watch totals: Trakt's, or (when Trakt has none for the account, which it
-/// answers with an empty 204 for some) counted from the history on hand.
+/// Watch totals: Trakt's, or counted from the history on hand when Trakt has
+/// none for the account. For some accounts Trakt answers with an empty 204,
+/// and for some (this app's author's included) with all zeros.
 async fn totals(state: &AppState, client: &TraktClient) -> Result<Totals, String> {
     match client.user_stats().await {
-        Ok(stats) => Ok(Totals {
+        Ok(stats) if !stats.is_empty() => Ok(Totals {
             shows: stats.shows.watched,
             episodes: stats.episodes.watched,
             movies: stats.movies.watched,
@@ -1573,7 +1609,7 @@ async fn totals(state: &AppState, client: &TraktClient) -> Result<Totals, String
             minutes: stats.episodes.minutes + stats.movies.minutes,
         }),
         Err(Error::NotAuthenticated) => Err(NOT_SIGNED_IN.into()),
-        Err(_) => {
+        _ => {
             let items = state.items(false).await?;
             let movies = state.movie_data(client, false).await.ok();
             let episodes: u64 = items.iter().map(|i| u64::from(i.completed)).sum();

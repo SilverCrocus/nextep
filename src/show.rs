@@ -8,9 +8,12 @@ use crate::icons::Icon;
 use crate::lists::ListSheet;
 use crate::sheet::{BottomSheet, SheetOption};
 
-/// Episode id, and the button's "marking" flag, cleared again if Trakt
-/// refuses.
-type Mark = (u64, RwSignal<bool>);
+/// Episode id, the button's "marking" flag (cleared again if Trakt refuses),
+/// and the episode's code for the undo message.
+type Mark = (u64, RwSignal<bool>, String);
+
+/// A watched episode to mark unwatched: its id, code and title.
+type Unmark = (u64, String, String);
 
 /// Full-screen show page over the tabs. Closed with the back button or
 /// Android's back gesture.
@@ -47,17 +50,33 @@ pub fn ShowPage(show_id: u64) -> impl IntoView {
     };
     load();
 
-    let on_mark = Callback::new(move |(episode_id, marking): Mark| {
+    let reload = Callback::new(move |_| load());
+    let on_mark = Callback::new(move |(episode_id, marking, code): Mark| {
         spawn_local(async move {
             match api::mark_watched(Some(show_id), episode_id).await {
                 Ok(()) => {
                     nav.data_changed();
                     load();
+                    nav.marked_watched(code, Some(show_id), episode_id, Some(reload));
                 }
                 Err(e) => {
                     marking.set(false);
                     nav.report(e, error);
                 }
+            }
+        });
+    });
+
+    // Every play of it comes off Trakt, so it's unwatched again.
+    let on_unmark = Callback::new(move |(episode_id, code, _): Unmark| {
+        spawn_local(async move {
+            match api::unmark_watched(Some(show_id), episode_id, true).await {
+                Ok(()) => {
+                    nav.data_changed();
+                    load();
+                    nav.toast(format!("Marked {code} unwatched"), None);
+                }
+                Err(e) => nav.report(e, error),
             }
         });
     });
@@ -91,7 +110,7 @@ pub fn ShowPage(show_id: u64) -> impl IntoView {
             {move || error.get().map(|e| view! { <p class="warn pad" style="margin-top: 64px">{e}</p> })}
             {move || match data.get() {
                 None => view! { <PagePreview preview=first_preview.clone()/> }.into_any(),
-                Some(d) => view! { <Details d on_mark on_status open_season/> }.into_any(),
+                Some(d) => view! { <Details d on_mark on_unmark on_status open_season/> }.into_any(),
             }}
         </div>
     }
@@ -117,10 +136,17 @@ async fn fetch(show_id: u64, cached: bool) -> Result<ShowDetails, String> {
 fn Details(
     d: ShowDetails,
     on_mark: Callback<Mark>,
+    on_unmark: Callback<Unmark>,
     on_status: Callback<Option<ShowStatus>>,
     open_season: RwSignal<Option<u32>>,
 ) -> impl IntoView {
     let show = d.show;
+    let unmark_open = RwSignal::new(false);
+    let unmark_target = RwSignal::new(None::<Unmark>);
+    let ask_unmark = Callback::new(move |target: Unmark| {
+        unmark_target.set(Some(target));
+        unmark_open.set(true);
+    });
     let title = show.display_title();
     let meta = [
         show.year.map(|y| y.to_string()),
@@ -171,6 +197,7 @@ fn Details(
         let id = ep.ids.trakt;
         let marking = RwSignal::new(false);
         let label = format!("Mark {} watched", ep.code());
+        let code = ep.code();
         view! {
             <div class="next-card">
                 <div class="next-thumb">
@@ -194,7 +221,7 @@ fn Details(
                                 disabled=move || marking.get()
                                 on:click=move |_| {
                                     marking.set(true);
-                                    on_mark.run((id, marking));
+                                    on_mark.run((id, marking, code.clone()));
                                 }
                             >
                                 <Icon name="check" size=22/>
@@ -271,10 +298,11 @@ fn Details(
             {next}
             {overview}
             <WatchOn providers=d.streaming/>
-            <Seasons seasons=d.seasons next_key on_mark open_season/>
+            <Seasons seasons=d.seasons next_key on_mark ask_unmark open_season/>
         </div>
         <StatusSheet open=status_open title=title status on_status/>
         <ListSheet open=lists_open id=show_id/>
+        <UnmarkSheet open=unmark_open target=unmark_target on_unmark/>
     }
 }
 
@@ -410,6 +438,7 @@ fn Seasons(
     seasons: Vec<SeasonRow>,
     next_key: Option<(u32, u32)>,
     on_mark: Callback<Mark>,
+    ask_unmark: Callback<Unmark>,
     open_season: RwSignal<Option<u32>>,
 ) -> impl IntoView {
     if seasons.is_empty() {
@@ -465,7 +494,7 @@ fn Seasons(
                             {s.episodes
                                 .clone()
                                 .into_iter()
-                                .map(|episode| view! { <EpisodeView episode season=number next_key on_mark/> })
+                                .map(|episode| view! { <EpisodeView episode season=number next_key on_mark ask_unmark/> })
                                 .collect_view()}
                         </ul>
                     }
@@ -481,6 +510,7 @@ fn EpisodeView(
     season: u32,
     next_key: Option<(u32, u32)>,
     on_mark: Callback<Mark>,
+    ask_unmark: Callback<Unmark>,
 ) -> impl IntoView {
     let aired = episode.first_aired.as_deref().is_some_and(has_aired);
     let is_next = next_key == Some((season, episode.number));
@@ -496,8 +526,24 @@ fn EpisodeView(
         when
     };
     let number = episode.number;
+    let code = format!("S{season:02}E{number:02}");
+    let title = episode.title.clone().unwrap_or_default();
     let right = match (episode.watched, aired, episode.trakt_id) {
-        (true, _, _) => view! {
+        // Watched: tap to mark it unwatched (asks first, in a sheet).
+        (true, _, Some(id)) => {
+            let target = (id, code.clone(), title.clone());
+            view! {
+                <button
+                    class="watched"
+                    aria-label=format!("Episode {number} watched. Mark unwatched")
+                    on:click=move |_| ask_unmark.run(target.clone())
+                >
+                    <Icon name="check" size=20/>
+                </button>
+            }
+            .into_any()
+        }
+        (true, _, None) => view! {
             <span class="watched" role="img" aria-label="Watched">
                 <Icon name="check" size=20/>
             </span>
@@ -511,7 +557,7 @@ fn EpisodeView(
                 disabled=move || marking.get()
                 on:click=move |_| {
                     marking.set(true);
-                    on_mark.run((id, marking));
+                    on_mark.run((id, marking, code.clone()));
                 }
             >
                 <Icon name="check" size=18/>
@@ -529,6 +575,47 @@ fn EpisodeView(
             </span>
             {right}
         </li>
+    }
+}
+
+/// Asks before taking a watched episode off the history.
+#[component]
+fn UnmarkSheet(
+    open: RwSignal<bool>,
+    target: RwSignal<Option<Unmark>>,
+    on_unmark: Callback<Unmark>,
+) -> impl IntoView {
+    let nav = nav();
+    let title = Signal::derive(move || {
+        target
+            .get()
+            .map(|(_, code, name)| {
+                if name.is_empty() {
+                    code
+                } else {
+                    format!("{code} · {name}")
+                }
+            })
+            .unwrap_or_default()
+    });
+    view! {
+        <BottomSheet open title>
+            <div class="bs-options">
+                <SheetOption
+                    label="Mark unwatched"
+                    desc="Takes it off your Trakt history"
+                    icon="close"
+                    tone="dropped"
+                    selected=Signal::derive(|| false)
+                    on_pick=Callback::new(move |_| {
+                        nav.close_sheet(open);
+                        if let Some(t) = target.get_untracked() {
+                            on_unmark.run(t);
+                        }
+                    })
+                />
+            </div>
+        </BottomSheet>
     }
 }
 
@@ -565,7 +652,7 @@ fn StatusSheet(
         ),
     ];
     view! {
-        <BottomSheet open title=format!("{title} is…")>
+        <BottomSheet open title=Signal::stored(format!("{title} is…"))>
             <div class="bs-options">
                 {options
                     .into_iter()

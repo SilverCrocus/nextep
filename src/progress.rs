@@ -16,9 +16,9 @@ enum Kind {
     Watching,
 }
 
-/// Show id, episode id, and the button's "marking" flag, cleared again if
-/// Trakt refuses.
-type Mark = (Option<u64>, u64, RwSignal<bool>);
+/// Show id, episode id, the button's "marking" flag (cleared again if Trakt
+/// refuses), and the episode's code for the undo message.
+type Mark = (Option<u64>, u64, RwSignal<bool>, String);
 
 /// Sort options: value, short label, label, description, icon.
 const SORTS: [(&str, &str, &str, &str, &str); 4] = [
@@ -104,10 +104,13 @@ pub fn Progress() -> impl IntoView {
         }
     });
 
-    let on_mark = Callback::new(move |(show_id, episode_id, marking): Mark| {
+    let on_mark = Callback::new(move |(show_id, episode_id, marking, code): Mark| {
         spawn_local(async move {
             match api::mark_watched(show_id, episode_id).await {
-                Ok(()) => nav.data_changed(),
+                Ok(()) => {
+                    nav.data_changed();
+                    nav.marked_watched(code, show_id, episode_id, None);
+                }
                 Err(e) => {
                     marking.set(false);
                     nav.report(e, error);
@@ -165,7 +168,7 @@ pub fn Progress() -> impl IntoView {
                 .into_any()
             }
         }}
-        <BottomSheet open=sort_open title="Sort Watching">
+        <BottomSheet open=sort_open title=Signal::stored("Sort Watching".to_string())>
             <div class="bs-options">
                 {SORTS
                     .iter()
@@ -206,6 +209,7 @@ fn UpNextCard(item: Item, on_mark: Callback<Mark>) -> impl IntoView {
     let art = item.backdrop.clone().or_else(|| item.poster.clone());
     let marking = RwSignal::new(false);
     let label = format!("Mark {title} {code} watched");
+    let mark_code = code.clone();
 
     view! {
         <div class="tv" class:leaving=move || marking.get()>
@@ -239,7 +243,7 @@ fn UpNextCard(item: Item, on_mark: Callback<Mark>) -> impl IntoView {
                                     disabled=move || marking.get()
                                     on:click=move |_| {
                                         marking.set(true);
-                                        on_mark.run((show_id, id, marking));
+                                        on_mark.run((show_id, id, marking, mark_code.clone()));
                                     }
                                 >
                                     <Icon name="check" size=26/>
@@ -296,6 +300,7 @@ fn Row(item: Item, kind: Kind, on_mark: Callback<Mark>) -> impl IntoView {
     let show_id = item.show.ids.trakt;
     let preview = Preview::new(&title, &item.poster);
     let label = format!("Mark {title} {code} watched");
+    let mark_code = code.clone();
     let open = move |_| {
         if let Some(id) = show_id {
             nav.open_show(id, preview.clone());
@@ -341,7 +346,7 @@ fn Row(item: Item, kind: Kind, on_mark: Callback<Mark>) -> impl IntoView {
                             disabled=move || marking.get()
                             on:click=move |_| {
                                 marking.set(true);
-                                on_mark.run((show_id, id, marking));
+                                on_mark.run((show_id, id, marking, mark_code.clone()));
                             }
                         >
                             <Icon name="check" size=20/>

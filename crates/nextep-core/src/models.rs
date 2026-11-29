@@ -323,6 +323,14 @@ pub struct UserStats {
     pub movies: MovieStats,
 }
 
+impl UserStats {
+    /// Nothing counted at all. Trakt answers this (as well as an empty 204)
+    /// for some accounts that do have a history, so it means "no totals".
+    pub fn is_empty(&self) -> bool {
+        self.shows.watched == 0 && self.episodes.watched == 0 && self.movies.watched == 0
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MovieStats {
     #[serde(default)]
@@ -425,6 +433,23 @@ pub struct WatchlistShow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_zero_stats_count_as_no_totals() {
+        let zeros: UserStats = serde_json::from_str(
+            r#"{"shows": {"watched": 0}, "episodes": {"watched": 0, "minutes": 0}, "movies": {"watched": 0, "minutes": 0}}"#,
+        )
+        .unwrap();
+        assert!(zeros.is_empty());
+        let movies_only = UserStats {
+            movies: MovieStats {
+                watched: 3,
+                minutes: 360,
+            },
+            ..zeros.clone()
+        };
+        assert!(!movies_only.is_empty());
+    }
 
     #[test]
     fn recognises_lists_managed_by_services() {

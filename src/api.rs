@@ -51,6 +51,31 @@ pub async fn mark_watched(show_id: Option<u64>, episode_id: u64) -> Result<(), S
     .await
 }
 
+/// Takes an episode back off the history: only the latest play (undoing a
+/// mark just made), or with `all` every play, so it's unwatched again.
+pub async fn unmark_watched(
+    show_id: Option<u64>,
+    episode_id: u64,
+    all: bool,
+) -> Result<(), String> {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Args {
+        episode_id: u64,
+        show_id: Option<u64>,
+        all: bool,
+    }
+    call(
+        "unmark_watched",
+        Args {
+            episode_id,
+            show_id,
+            all,
+        },
+    )
+    .await
+}
+
 pub async fn set_show_status(show_id: u64, status: Option<ShowStatus>) -> Result<(), String> {
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]

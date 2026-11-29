@@ -49,6 +49,7 @@ pub fn run() {
             movies::set_movie_watchlist,
             commands::progress,
             commands::mark_watched,
+            commands::unmark_watched,
             commands::set_show_status,
             commands::calendar,
             commands::history,
