@@ -2,9 +2,15 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
 
-use crate::api::{self, EpisodeRow, SeasonRow, ShowDetails, ShowStatus};
-use crate::app::{PagePreview, nav};
-use crate::lists::ListPicker;
+use crate::api::{self, EpisodeRow, Provider, SeasonRow, ShowDetails, ShowStatus};
+use crate::app::{PageBar, PagePreview, nav, on_page_scroll};
+use crate::icons::Icon;
+use crate::lists::ListSheet;
+use crate::sheet::{BottomSheet, SheetOption};
+
+/// Episode id, and the button's "marking" flag, cleared again if Trakt
+/// refuses.
+type Mark = (u64, RwSignal<bool>);
 
 /// Full-screen show page over the tabs. Closed with the back button or
 /// Android's back gesture.
@@ -14,10 +20,11 @@ pub fn ShowPage(show_id: u64) -> impl IntoView {
     let data = RwSignal::new(None::<ShowDetails>);
     let error = RwSignal::new(None::<String>);
     let open_season = RwSignal::new(None::<u32>);
+    let scrolled = RwSignal::new(false);
     let preview = nav.show_preview(show_id);
 
     let show = move |d: ShowDetails| {
-        // Start with the season of the next episode expanded.
+        // Start on the season of the next episode.
         if open_season.get_untracked().is_none() {
             open_season.set(d.next_episode.as_ref().map(|e| e.season));
         }
@@ -40,14 +47,17 @@ pub fn ShowPage(show_id: u64) -> impl IntoView {
     };
     load();
 
-    let on_mark = Callback::new(move |episode_id: u64| {
+    let on_mark = Callback::new(move |(episode_id, marking): Mark| {
         spawn_local(async move {
             match api::mark_watched(Some(show_id), episode_id).await {
                 Ok(()) => {
                     nav.data_changed();
                     load();
                 }
-                Err(e) => nav.report(e, error),
+                Err(e) => {
+                    marking.set(false);
+                    nav.report(e, error);
+                }
             }
         });
     });
@@ -68,14 +78,19 @@ pub fn ShowPage(show_id: u64) -> impl IntoView {
         });
     });
 
+    let title = Signal::derive(move || {
+        data.with(|d| d.as_ref().map(|d| d.show.display_title()))
+            .or_else(|| preview.as_ref().map(|p| p.title.clone()))
+            .unwrap_or_default()
+    });
+    let first_preview = nav.show_preview(show_id);
+
     view! {
-        <div class="sheet">
-            <button class="back" aria-label="Back" on:click=move |_| nav.close()>
-                "←"
-            </button>
-            {move || error.get().map(|e| view! { <p class="warn pad">{e}</p> })}
+        <div class="sheet" on:scroll=on_page_scroll(scrolled, 200.0)>
+            <PageBar title scrolled/>
+            {move || error.get().map(|e| view! { <p class="warn pad" style="margin-top: 64px">{e}</p> })}
             {move || match data.get() {
-                None => view! { <PagePreview preview=preview.clone()/> }.into_any(),
+                None => view! { <PagePreview preview=first_preview.clone()/> }.into_any(),
                 Some(d) => view! { <Details d on_mark on_status open_season/> }.into_any(),
             }}
         </div>
@@ -101,11 +116,12 @@ async fn fetch(show_id: u64, cached: bool) -> Result<ShowDetails, String> {
 #[component]
 fn Details(
     d: ShowDetails,
-    on_mark: Callback<u64>,
+    on_mark: Callback<Mark>,
     on_status: Callback<Option<ShowStatus>>,
     open_season: RwSignal<Option<u32>>,
 ) -> impl IntoView {
     let show = d.show;
+    let title = show.display_title();
     let meta = [
         show.year.map(|y| y.to_string()),
         show.network.clone(),
@@ -116,49 +132,72 @@ fn Details(
     .flatten()
     .collect::<Vec<_>>()
     .join(" · ");
-    let rating = show
-        .rating
-        .filter(|r| *r > 0.0)
-        .map(|r| format!("★ {r:.1}"));
-    let percent = (d.completed * 100).checked_div(d.aired).unwrap_or(0);
-    let hero = d.backdrop.or(d.poster);
+    let rating = show.rating.filter(|r| *r > 0.0).map(|r| format!("{r:.1}"));
+    let hero = d.backdrop.clone().or_else(|| d.poster.clone());
     let status = d.status;
     // Labels only make sense once you've started a show; before that, offer
     // the watchlist instead.
     let started = d.completed > 0;
     let show_id = show.ids.trakt.unwrap_or_default();
+    let status_open = RwSignal::new(false);
+    let lists_open = RwSignal::new(false);
+    let next_key = d.next_episode.as_ref().map(|e| (e.season, e.number));
+
     let status_hint = match status {
         Some(ShowStatus::OnHold) => {
-            "On hold: hidden from Progress and Calendar until you watch it again."
+            Some("On hold: hidden from Up next and Calendar until you watch it again.")
         }
         Some(ShowStatus::Dropped) => {
-            "Dropped: hidden from Progress and Calendar until you watch it again."
+            Some("Dropped: hidden from Up next and Calendar until you watch it again.")
         }
-        None => "",
+        None => None,
+    };
+    let (dot, status_label) = match status {
+        None => ("", "Watching"),
+        Some(ShowStatus::OnHold) => ("on-hold", "On hold"),
+        Some(ShowStatus::Dropped) => ("dropped", "Dropped"),
     };
 
     let next = d.next_episode.map(|ep| {
         let aired = ep.first_aired.as_deref().is_some_and(has_aired);
-        let when = ep.first_aired.as_deref().map(api::short_date);
+        let sub = if aired {
+            show.runtime.map(|r| format!("{r} min")).unwrap_or_default()
+        } else {
+            ep.first_aired
+                .as_deref()
+                .map(|at| format!("Airs {}", api::short_date(at)))
+                .unwrap_or_else(|| "Date to be announced".into())
+        };
         let id = ep.ids.trakt;
+        let marking = RwSignal::new(false);
+        let label = format!("Mark {} watched", ep.code());
         view! {
-            <div class="next">
+            <div class="next-card">
+                <div class="next-thumb">
+                    {hero.clone().map(|src| view! { <img src=src alt=""/> })}
+                    <div class="tv-glint"></div>
+                </div>
                 <div class="info">
-                    <p class="meta">"Next episode"</p>
-                    <p class="episode">
-                        <span class="ep-code">{ep.code()}</span>
-                        " "
-                        {ep.title.clone().unwrap_or_default()}
-                    </p>
-                    {(!aired).then(|| view! { <p class="meta">{when.unwrap_or_else(|| "Date to be announced".into())}</p> })}
+                    <p class="next-label">{format!("NEXT · {}", ep.code())}</p>
+                    <p class="next-title">{ep.title.clone().unwrap_or_else(|| "Next episode".into())}</p>
+                    <p class="next-sub">{sub}</p>
                 </div>
                 {aired
                     .then_some(id)
                     .flatten()
                     .map(|id| {
                         view! {
-                            <button class="check" aria-label="Mark watched" on:click=move |_| on_mark.run(id)>
-                                "✓"
+                            <button
+                                class="check"
+                                class:done=move || marking.get()
+                                aria-label=label
+                                disabled=move || marking.get()
+                                on:click=move |_| {
+                                    marking.set(true);
+                                    on_mark.run((id, marking));
+                                }
+                            >
+                                <Icon name="check" size=22/>
                             </button>
                         }
                     })}
@@ -166,161 +205,396 @@ fn Details(
         }
     });
 
+    let overview = show.overview.clone().map(|o| {
+        let long = o.chars().count() > 220;
+        let expanded = RwSignal::new(false);
+        view! {
+            <p class="overview" class:clamped=move || long && !expanded.get()>{o}</p>
+            {long
+                .then(|| {
+                    view! {
+                        <button class="more" on:click=move |_| expanded.update(|e| *e = !*e)>
+                            {move || if expanded.get() { "Less" } else { "More" }}
+                        </button>
+                    }
+                })}
+        }
+    });
+
     view! {
         <div class="hero">
-            {hero.map(|src| view! { <img class="hero-img" src=src alt=""/> })}
+            {hero.clone().map(|src| view! { <img class="hero-img" src=src alt=""/> })}
             <div class="hero-fade"></div>
         </div>
         <div class="details">
-            <h1 class="show-title">{show.display_title()}</h1>
-            <p class="meta">{meta}</p>
-            {rating.map(|r| view! { <p class="rating">{r}</p> })}
-
-            <ListPicker id=show_id/>
-            {if started {
-                view! {
-                    <div class="segmented">
-                        {[(None, "Watching"), (Some(ShowStatus::OnHold), "On hold"), (Some(ShowStatus::Dropped), "Dropped")]
-                            .into_iter()
-                            .map(|(s, label)| {
-                                let active = status == s;
-                                view! {
-                                    <button class:active=active on:click=move |_| on_status.run(s)>
-                                        {label}
-                                    </button>
-                                }
-                            })
-                            .collect_view()}
-                    </div>
-                    <p class="hint small">{status_hint}</p>
-                }
-                    .into_any()
-            } else {
-                view! { <WatchlistButton show_id=show_id on=d.on_watchlist/> }.into_any()
-            }}
-
-            <p class="progress-line">{format!("{} of {} episodes watched", d.completed, d.aired)}</p>
-            <div class="bar">
-                <div class="fill" style=format!("width: {percent}%")></div>
+            <h1 class="show-title">{title.clone()}</h1>
+            <div class="meta-line">
+                {rating
+                    .map(|r| {
+                        view! {
+                            <span class="rating">
+                                <Icon name="star" size=12/>
+                                {r}
+                            </span>
+                        }
+                    })}
+                <span>{meta}</span>
             </div>
-            {next}
-            {show.overview.map(|o| view! { <p class="overview">{o}</p> })}
-            {(!d.streaming.is_empty())
-                .then(|| {
-                    view! {
-                        <h2 class="section">"Where to watch"</h2>
-                        <div class="providers">
-                            {d.streaming
-                                .into_iter()
-                                .map(|p| {
-                                    view! {
-                                        <span class="provider">
-                                            {p.logo.map(|src| view! { <img src=src alt=""/> })}
-                                            {p.name}
-                                        </span>
-                                    }
-                                })
-                                .collect_view()}
-                        </div>
-                        <p class="hint small">"Streaming data from JustWatch"</p>
-                    }
-                })}
 
-            <h2 class="section">"Seasons"</h2>
-            <ul class="list">
-                {d.seasons
-                    .into_iter()
-                    .map(|season| view! { <SeasonView season on_mark open_season/> })
+            <div class="action-row">
+                {if started {
+                    view! {
+                        <button
+                            class="action-btn"
+                            aria-label=format!("Status: {status_label}. Change status")
+                            on:click=move |_| status_open.set(true)
+                        >
+                            <span class=format!("status-dot {dot}")></span>
+                            <span>{status_label}</span>
+                            <span class="chev">
+                                <Icon name="chevron-down" size=16/>
+                            </span>
+                        </button>
+                    }
+                        .into_any()
+                } else {
+                    view! { <WatchlistButton show_id=show_id on=d.on_watchlist/> }.into_any()
+                }}
+                <button class="action-btn" on:click=move |_| lists_open.set(true)>
+                    <Icon name="list-plus" size=18/>
+                    <span>"Add to list"</span>
+                </button>
+            </div>
+            {status_hint.map(|h| view! { <p class="status-hint">{h}</p> })}
+
+            {(d.aired > 0).then(|| view! { <EpisodeProgress seasons=d.seasons.clone() completed=d.completed aired=d.aired runtime=show.runtime/> })}
+            {next}
+            {overview}
+            <WatchOn providers=d.streaming/>
+            <Seasons seasons=d.seasons next_key on_mark open_season/>
+        </div>
+        <StatusSheet open=status_open title=title status on_status/>
+        <ListSheet open=lists_open id=show_id/>
+    }
+}
+
+/// "40 of 44 episodes", time left, and a bar split by season.
+#[component]
+fn EpisodeProgress(
+    seasons: Vec<SeasonRow>,
+    completed: u32,
+    aired: u32,
+    runtime: Option<u32>,
+) -> impl IntoView {
+    let left = aired.saturating_sub(completed);
+    let right = if left == 0 {
+        "All caught up".to_string()
+    } else {
+        match runtime.filter(|r| *r > 0).map(|r| r * left) {
+            Some(minutes) => format!("{left} left · {}", about(minutes)),
+            None => format!("{left} left"),
+        }
+    };
+    let segments: Vec<(u32, u32, u32)> = seasons
+        .iter()
+        .filter(|s| s.aired > 0)
+        .map(|s| (s.number, s.aired, s.completed))
+        .collect();
+    let columns = if segments.is_empty() {
+        "1fr".to_string()
+    } else {
+        segments
+            .iter()
+            .map(|(_, a, _)| format!("{a}fr"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let style = format!("grid-template-columns: {columns}");
+    let bars = if segments.is_empty() {
+        let p = (completed * 100).checked_div(aired).unwrap_or(0);
+        vec![p]
+    } else {
+        segments
+            .iter()
+            .map(|(_, a, c)| (c * 100).checked_div(*a).unwrap_or(0))
+            .collect()
+    };
+    let labels = (!segments.is_empty() && segments.len() <= 10).then(|| {
+        view! {
+            <div class="season-labels" style=style.clone() aria-hidden="true">
+                {segments
+                    .iter()
+                    .map(|(n, _, _)| view! { <span>{if *n == 0 { "SP".to_string() } else { format!("S{n}") }}</span> })
                     .collect_view()}
-            </ul>
+            </div>
+        }
+    });
+    view! {
+        <div class="ep-progress">
+            <div class="ep-progress-line">
+                <b>{format!("{completed} of {aired} episodes")}</b>
+                <span>{right}</span>
+            </div>
+            <div class="season-bar" style=style.clone() role="img" aria-label=format!("{completed} of {aired} episodes watched")>
+                {bars
+                    .into_iter()
+                    .map(|p| {
+                        view! { <span style=format!("background: linear-gradient(90deg, var(--coral) {p}%, var(--raised) {p}%)")></span> }
+                    })
+                    .collect_view()}
+            </div>
+            {labels}
         </div>
     }
 }
 
-#[component]
-fn SeasonView(
-    season: SeasonRow,
-    on_mark: Callback<u64>,
-    open_season: RwSignal<Option<u32>>,
-) -> impl IntoView {
-    let number = season.number;
-    let percent = (season.completed * 100)
-        .checked_div(season.aired)
-        .unwrap_or(0);
-    let counts = format!("{}/{}", season.completed, season.aired);
-    let episodes = season.episodes;
-    let toggle = move |_| {
-        open_season.update(|open| {
-            *open = if *open == Some(number) {
-                None
-            } else {
-                Some(number)
-            }
-        })
-    };
+/// "about 45 min", "about 3 h".
+fn about(minutes: u32) -> String {
+    if minutes < 60 {
+        format!("about {minutes} min")
+    } else {
+        format!("about {} h", (minutes + 30) / 60)
+    }
+}
 
+/// Where to watch: the first service, the rest behind "+N", so it stays on one line.
+#[component]
+pub fn WatchOn(providers: Vec<Provider>) -> impl IntoView {
+    if providers.is_empty() {
+        return ().into_any();
+    }
+    let all = RwSignal::new(false);
+    let total = providers.len();
     view! {
-        <li class="season">
-            <button class="season-head" on:click=toggle>
-                <span class="season-name">{format!("Season {number}")}</span>
-                <span class="meta">{counts}</span>
-            </button>
-            <div class="bar">
-                <div class="fill" style=format!("width: {percent}%")></div>
-            </div>
+        <div class="watch-on">
+            <span class="watch-on-label">"Watch on"</span>
             {move || {
-                (open_season.get() == Some(number))
+                let shown = if all.get() { total } else { total.min(1) };
+                providers
+                    .iter()
+                    .take(shown)
+                    .cloned()
+                    .map(|p| {
+                        view! {
+                            <span class="provider">
+                                {p.logo.map(|src| view! { <img src=src alt=""/> })}
+                                {p.name}
+                            </span>
+                        }
+                    })
+                    .collect_view()
+            }}
+            {move || {
+                (!all.get() && total > 1)
                     .then(|| {
                         view! {
-                            <ul class="episodes">
-                                {episodes
-                                    .clone()
-                                    .into_iter()
-                                    .map(|episode| view! { <EpisodeView episode on_mark/> })
-                                    .collect_view()}
-                            </ul>
+                            <button
+                                class="provider-more"
+                                aria-label=format!("Show {} more services", total - 1)
+                                on:click=move |_| all.set(true)
+                            >
+                                {format!("+{}", total - 1)}
+                            </button>
                         }
                     })
             }}
+            <p class="source-note">"Streaming data from JustWatch"</p>
+        </div>
+    }
+    .into_any()
+}
+
+/// Season tabs, then the chosen season's episodes.
+#[component]
+fn Seasons(
+    seasons: Vec<SeasonRow>,
+    next_key: Option<(u32, u32)>,
+    on_mark: Callback<Mark>,
+    open_season: RwSignal<Option<u32>>,
+) -> impl IntoView {
+    if seasons.is_empty() {
+        return ().into_any();
+    }
+    // With no next episode, the latest season.
+    let fallback = seasons.last().map(|s| s.number);
+    let current = move || open_season.get().or(fallback);
+    let tabs = seasons
+        .iter()
+        .map(|s| {
+            let n = s.number;
+            let done = s.aired > 0 && s.completed >= s.aired;
+            let counts = format!("· {}/{}", s.completed, s.aired);
+            let name = if n == 0 {
+                "Specials".to_string()
+            } else {
+                format!("S{n}")
+            };
+            view! {
+                <button
+                    class="season-tab"
+                    class:active=move || current() == Some(n)
+                    aria-pressed=move || (current() == Some(n)).to_string()
+                    on:click=move |_| open_season.set(Some(n))
+                >
+                    {name}
+                    {move || {
+                        if current() == Some(n) {
+                            view! { <span>{counts.clone()}</span> }.into_any()
+                        } else if done {
+                            view! { <Icon name="check" size=13/> }.into_any()
+                        } else {
+                            ().into_any()
+                        }
+                    }}
+                </button>
+            }
+        })
+        .collect_view();
+    view! {
+        <h2 class="section">"Seasons"</h2>
+        <div class="season-tabs">{tabs}</div>
+        {move || {
+            let n = current();
+            seasons
+                .iter()
+                .find(|s| Some(s.number) == n)
+                .map(|s| {
+                    let number = s.number;
+                    view! {
+                        <ul class="episodes">
+                            {s.episodes
+                                .clone()
+                                .into_iter()
+                                .map(|episode| view! { <EpisodeView episode season=number next_key on_mark/> })
+                                .collect_view()}
+                        </ul>
+                    }
+                })
+        }}
+    }
+    .into_any()
+}
+
+#[component]
+fn EpisodeView(
+    episode: EpisodeRow,
+    season: u32,
+    next_key: Option<(u32, u32)>,
+    on_mark: Callback<Mark>,
+) -> impl IntoView {
+    let aired = episode.first_aired.as_deref().is_some_and(has_aired);
+    let is_next = next_key == Some((season, episode.number));
+    let marking = RwSignal::new(false);
+    let when = match (&episode.first_aired, aired) {
+        (Some(at), true) => format!("Aired {}", api::short_date(at)),
+        (Some(at), false) => format!("Airs {}", api::short_date(at)),
+        (None, _) => "Date TBA".to_string(),
+    };
+    let sub = if is_next {
+        format!("Up next · {when}")
+    } else {
+        when
+    };
+    let number = episode.number;
+    let right = match (episode.watched, aired, episode.trakt_id) {
+        (true, _, _) => view! {
+            <span class="watched" role="img" aria-label="Watched">
+                <Icon name="check" size=20/>
+            </span>
+        }
+        .into_any(),
+        (false, true, Some(id)) => view! {
+            <button
+                class="check small"
+                class:done=move || marking.get()
+                aria-label=format!("Mark episode {number} watched")
+                disabled=move || marking.get()
+                on:click=move |_| {
+                    marking.set(true);
+                    on_mark.run((id, marking));
+                }
+            >
+                <Icon name="check" size=18/>
+            </button>
+        }
+        .into_any(),
+        _ => ().into_any(),
+    };
+    view! {
+        <li class="ep" class:done=episode.watched class:next=is_next>
+            <span class="ep-num">{format!("E{number:02}")}</span>
+            <span class="ep-text">
+                <span class="ep-title">{episode.title.unwrap_or_default()}</span>
+                <span class="ep-sub">{sub}</span>
+            </span>
+            {right}
         </li>
     }
 }
 
+/// Watching, On hold or Dropped.
 #[component]
-fn EpisodeView(episode: EpisodeRow, on_mark: Callback<u64>) -> impl IntoView {
-    let aired = episode.first_aired.as_deref().is_some_and(has_aired);
-    let marking = RwSignal::new(false);
-    let right = match (episode.watched, aired, episode.trakt_id) {
-        (true, _, _) => view! { <span class="watched">"✓"</span> }.into_any(),
-        (false, true, Some(id)) => view! {
-            <button
-                class="check small"
-                aria-label="Mark watched"
-                disabled=move || marking.get()
-                on:click=move |_| {
-                    marking.set(true);
-                    on_mark.run(id);
-                }
-            >
-                "✓"
-            </button>
-        }
-        .into_any(),
-        _ => {
-            let when = episode
-                .first_aired
-                .as_deref()
-                .map(api::short_date)
-                .unwrap_or_else(|| "TBA".into());
-            view! { <span class="meta">{when}</span> }.into_any()
-        }
-    };
+fn StatusSheet(
+    open: RwSignal<bool>,
+    title: String,
+    status: Option<ShowStatus>,
+    on_status: Callback<Option<ShowStatus>>,
+) -> impl IntoView {
+    let nav = nav();
+    let options = [
+        (
+            None,
+            "Watching",
+            "Shows in Up next and Calendar",
+            "play",
+            "watching",
+        ),
+        (
+            Some(ShowStatus::OnHold),
+            "On hold",
+            "Leaves Up next until you watch again",
+            "pause",
+            "on-hold",
+        ),
+        (
+            Some(ShowStatus::Dropped),
+            "Dropped",
+            "Hidden from Up next and Calendar",
+            "close",
+            "dropped",
+        ),
+    ];
     view! {
-        <li class="ep" class:done=episode.watched>
-            <span class="ep-num">{format!("E{:02}", episode.number)}</span>
-            <span class="ep-title">{episode.title.unwrap_or_default()}</span>
-            {right}
-        </li>
+        <BottomSheet open title=format!("{title} is…")>
+            <div class="bs-options">
+                {options
+                    .into_iter()
+                    .map(|(s, label, desc, icon, tone)| {
+                        view! {
+                            <SheetOption
+                                label
+                                desc
+                                icon
+                                tone
+                                selected=Signal::derive(move || status == s)
+                                on_pick=Callback::new(move |_| {
+                                    // Close first: the page redraws when the
+                                    // status is saved.
+                                    nav.close_sheet(open);
+                                    if status != s {
+                                        on_status.run(s);
+                                    }
+                                })
+                            />
+                        }
+                    })
+                    .collect_view()}
+            </div>
+            <p class="bs-note">
+                <Icon name="cloud" size=16/>
+                "Saved on Trakt. Watching a new episode moves it back to Watching."
+            </p>
+        </BottomSheet>
     }
 }
 
@@ -353,8 +627,22 @@ fn WatchlistButton(show_id: u64, on: bool) -> impl IntoView {
         });
     };
     view! {
-        <button class="pill wide" class:on=move || on.get() disabled=move || busy.get() on:click=toggle>
-            {move || if on.get() { "✓ On your watchlist" } else { "+ Add to watchlist" }}
+        <button class="action-btn" class:on=move || on.get() disabled=move || busy.get() on:click=toggle>
+            {move || {
+                if on.get() {
+                    view! {
+                        <Icon name="check" size=18/>
+                        <span>"On watchlist"</span>
+                    }
+                        .into_any()
+                } else {
+                    view! {
+                        <Icon name="plus" size=18/>
+                        <span>"Watchlist"</span>
+                    }
+                        .into_any()
+                }
+            }}
         </button>
     }
 }

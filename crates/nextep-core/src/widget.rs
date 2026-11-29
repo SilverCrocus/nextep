@@ -72,6 +72,7 @@ mod tests {
                 ..Default::default()
             }),
             poster: None,
+            backdrop: None,
         }
     }
 

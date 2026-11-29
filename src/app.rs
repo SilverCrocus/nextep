@@ -6,6 +6,7 @@ use serde::Serialize;
 use crate::api::{self, DeviceCode, NOT_SIGNED_IN, Status};
 use crate::calendar::Calendar;
 use crate::discover::Discover;
+use crate::icons::Icon;
 use crate::library::{Library, LibraryFooter};
 use crate::lists::ListPage;
 use crate::movies::{MovieLibrary, MoviePage, MovieProgress};
@@ -62,12 +63,32 @@ pub struct Nav {
     pub sort: RwSignal<String>,
     pub media: RwSignal<Media>,
     pub version: RwSignal<String>,
+    pub tab: RwSignal<Tab>,
     on_signed_out: Callback<()>,
     /// The page last opened from a row or card, and what was tapped.
     preview: StoredValue<Option<(Overlay, Preview)>>,
+    /// Open bottom sheets, newest last. Android's back gesture closes these
+    /// before the page underneath.
+    sheets: StoredValue<Vec<RwSignal<bool>>>,
 }
 
 impl Nav {
+    /// A bottom sheet opened: it gets a history entry like a page does.
+    pub fn sheet_opened(&self, open: RwSignal<bool>) {
+        api::push_history();
+        self.sheets.update_value(|s| s.push(open));
+    }
+
+    /// Closes a bottom sheet through history, so the back gesture and the
+    /// close button agree.
+    pub fn close_sheet(&self, open: RwSignal<bool>) {
+        if self.sheets.with_value(|s| s.is_empty()) {
+            open.set(false);
+        } else {
+            api::history_back();
+        }
+    }
+
     pub fn open_show(&self, show_id: u64, preview: Preview) {
         self.preview
             .set_value(Some((Overlay::Show(show_id), preview)));
@@ -306,7 +327,7 @@ fn SignIn(on_signed_in: Callback<()>) -> impl IntoView {
 // ---- main screen -----------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq)]
-enum Tab {
+pub enum Tab {
     Progress,
     Calendar,
     Discover,
@@ -318,10 +339,19 @@ impl Tab {
 
     fn label(self) -> &'static str {
         match self {
-            Tab::Progress => "Progress",
+            Tab::Progress => "Up next",
             Tab::Calendar => "Calendar",
             Tab::Discover => "Discover",
             Tab::Library => "Library",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Tab::Progress => "tv",
+            Tab::Calendar => "calendar",
+            Tab::Discover => "compass",
+            Tab::Library => "library",
         }
     }
 }
@@ -330,6 +360,7 @@ impl Tab {
 fn Main(on_signed_out: Callback<()>, version: RwSignal<String>) -> impl IntoView {
     let tab = RwSignal::new(Tab::Progress);
     let overlays = RwSignal::new(Vec::<Overlay>::new());
+    let sheets = StoredValue::new(Vec::<RwSignal<bool>>::new());
     let sort = api::load_pref("sort").unwrap_or_else(|| "recently_watched".into());
     let nav = Nav {
         overlays,
@@ -341,8 +372,10 @@ fn Main(on_signed_out: Callback<()>, version: RwSignal<String>) -> impl IntoView
             _ => Media::Shows,
         }),
         version,
+        tab,
         on_signed_out,
         preview: StoredValue::new(None),
+        sheets,
     };
     provide_context(nav);
     // Coming back to the app (e.g. from Stremio) refreshes the current tab.
@@ -352,8 +385,16 @@ fn Main(on_signed_out: Callback<()>, version: RwSignal<String>) -> impl IntoView
         }
     });
     // Android's back gesture (and the on-screen back buttons) pop the history
-    // entry pushed when an overlay opened.
+    // entry pushed when an overlay or a bottom sheet opened. Sheets go first.
     let _ = window_event_listener_untyped("popstate", move |_| {
+        if let Some(open) = sheets.with_value(|s| s.last().copied()) {
+            sheets.update_value(|s| {
+                s.pop();
+            });
+            // The sheet's page may already be gone.
+            let _ = open.try_set(false);
+            return;
+        }
         overlays.update(|o| {
             o.pop();
         })
@@ -434,7 +475,7 @@ fn Main(on_signed_out: Callback<()>, version: RwSignal<String>) -> impl IntoView
                             spawn_local(api::cancel_auto_install());
                         }
                     >
-                        "✕"
+                        <Icon name="close" size=18/>
                     </button>
                 </div>
             }
@@ -456,13 +497,19 @@ fn Main(on_signed_out: Callback<()>, version: RwSignal<String>) -> impl IntoView
     view! {
         <main class="screen">
             <header class="top">
-                <h1>{move || tab.get().label()}</h1>
+                <div class="top-title">
+                    {move || {
+                        (tab.get() == Tab::Progress)
+                            .then(|| view! { <span class="eyebrow">{api::today_label()}</span> })
+                    }}
+                    <h1>{move || tab.get().label()}</h1>
+                </div>
                 <div class="header-actions">
                     <button class="icon" aria-label="Search" on:click=move |_| nav.open_search()>
-                        <SearchIcon/>
+                        <Icon name="search" size=20/>
                     </button>
                     <button class="icon" aria-label="Profile and settings" on:click=move |_| nav.open_profile()>
-                        <ProfileIcon/>
+                        <Icon name="profile" size=20/>
                     </button>
                 </div>
             </header>
@@ -471,40 +518,58 @@ fn Main(on_signed_out: Callback<()>, version: RwSignal<String>) -> impl IntoView
                 <PullToRefresh on_refresh=Callback::new(move |_| nav.refresh())>
                     {move || match tab.get() {
                         Tab::Progress => view! {
-                            <MediaSwitch/>
-                            {move || match nav.media.get() {
-                                Media::Shows => view! { <Progress/> }.into_any(),
-                                Media::Movies => view! { <MovieProgress/> }.into_any(),
-                            }}
+                            <div class="tab-body">
+                                <MediaSwitch/>
+                                {move || match nav.media.get() {
+                                    Media::Shows => view! { <Progress/> }.into_any(),
+                                    Media::Movies => view! { <MovieProgress/> }.into_any(),
+                                }}
+                            </div>
                         }
                         .into_any(),
-                        Tab::Calendar => view! { <Calendar/> }.into_any(),
+                        Tab::Calendar => view! {
+                            <div class="tab-body">
+                                <Calendar/>
+                            </div>
+                        }
+                        .into_any(),
+                        // Discover puts its own Shows | Movies switch under the AI box.
                         Tab::Discover => view! {
-                            <MediaSwitch/>
-                            <Discover/>
+                            <div class="tab-body">
+                                <Discover/>
+                            </div>
                         }
                         .into_any(),
                         Tab::Library => view! {
-                            <MediaSwitch/>
-                            {move || match nav.media.get() {
-                                Media::Shows => view! { <Library/> }.into_any(),
-                                Media::Movies => view! {
-                                    <MovieLibrary/>
-                                    <LibraryFooter/>
-                                }
-                                .into_any(),
-                            }}
+                            <div class="tab-body">
+                                <MediaSwitch/>
+                                {move || match nav.media.get() {
+                                    Media::Shows => view! { <Library/> }.into_any(),
+                                    Media::Movies => view! {
+                                        <MovieLibrary/>
+                                        <LibraryFooter/>
+                                    }
+                                    .into_any(),
+                                }}
+                            </div>
                         }
                         .into_any(),
                     }}
                 </PullToRefresh>
             </section>
-            <nav class="tabs">
+            <nav class="tabs" aria-label="Main">
                 {Tab::ALL
                     .into_iter()
                     .map(|t| {
                         view! {
-                            <button class:active=move || tab.get() == t on:click=move |_| tab.set(t)>
+                            <button
+                                class:active=move || tab.get() == t
+                                aria-current=move || (tab.get() == t).then_some("page")
+                                on:click=move |_| tab.set(t)
+                            >
+                                <span class="tab-icon">
+                                    <Icon name=t.icon() size=22/>
+                                </span>
                                 {t.label()}
                             </button>
                         }
@@ -516,40 +581,37 @@ fn Main(on_signed_out: Callback<()>, version: RwSignal<String>) -> impl IntoView
     }
 }
 
-/// A person outline, for the profile button.
+/// Back button for pages over the tabs. Once the page scrolls, it sits in a
+/// solid bar with the page's title.
 #[component]
-pub fn ProfileIcon() -> impl IntoView {
+pub fn PageBar(#[prop(into)] title: Signal<String>, scrolled: RwSignal<bool>) -> impl IntoView {
+    let nav = nav();
     view! {
-        <svg
-            viewBox="0 0 24 24"
-            width="22"
-            height="22"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.2"
-            stroke-linecap="round"
-        >
-            <circle cx="12" cy="8" r="4"></circle>
-            <path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"></path>
-        </svg>
+        <div class="page-bar" class:solid=move || scrolled.get()>
+            <button class="back" aria-label="Back" on:click=move |_| nav.close()>
+                <Icon name="back" size=20/>
+            </button>
+            <span class="page-bar-title">{move || title.get()}</span>
+        </div>
     }
 }
 
-#[component]
-pub fn SearchIcon() -> impl IntoView {
-    view! {
-        <svg
-            viewBox="0 0 24 24"
-            width="22"
-            height="22"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.2"
-            stroke-linecap="round"
-        >
-            <circle cx="11" cy="11" r="7"></circle>
-            <path d="m20 20-3.6-3.6"></path>
-        </svg>
+/// An `on:scroll` handler for a page: sets `scrolled` once it has moved past
+/// `threshold` pixels, for `PageBar`.
+pub fn on_page_scroll(
+    scrolled: RwSignal<bool>,
+    threshold: f64,
+) -> impl Fn(leptos::ev::Event) + Copy {
+    move |ev: leptos::ev::Event| {
+        let top = ev
+            .target()
+            .and_then(|t| js_sys::Reflect::get(&t.into(), &"scrollTop".into()).ok())
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        let past = top > threshold;
+        if scrolled.get_untracked() != past {
+            scrolled.set(past);
+        }
     }
 }
 
@@ -575,7 +637,10 @@ pub fn PagePreview(preview: Option<Preview>) -> impl IntoView {
         </div>
         <div class="details">
             <h1 class="show-title">{title}</h1>
-            <p class="hint">"Loading…"</p>
+            <div class="skel skel-line short" style="margin-top: 14px"></div>
+            <div class="skel" style="height: 46px; margin-top: 18px; border-radius: 14px"></div>
+            <div class="skel skel-line" style="margin-top: 22px"></div>
+            <div class="skel skel-line" style="margin-top: 10px"></div>
         </div>
     }
 }

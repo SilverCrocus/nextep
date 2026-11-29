@@ -365,6 +365,7 @@ impl ProgressItem {
             last_watched_at: None,
             next_episode: None,
             poster: None,
+            backdrop: None,
         }
     }
 }
@@ -439,6 +440,7 @@ mod tests {
             last_watched_at: Some(now() - Duration::days(days_ago)),
             next_episode: None,
             poster: None,
+            backdrop: None,
         }
     }
 

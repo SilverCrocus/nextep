@@ -6,12 +6,12 @@ what gets used daily stays, the rest is cut or deferred.
 ## v0.1: daily driver
 
 - [x] **Trakt sign-in** with the device-code flow (enter a code at auth.trakt.tv/activate)
-- [x] **Progress**: shows with an episode to watch next
+- [x] **Up next** (first called Progress): shows with an episode to watch next
   - [x] One-tap ✓ to mark the next episode watched (synced to Trakt)
   - [x] Sections: *New episodes*, *Upcoming*, *Watching*
   - [x] Sort: recently watched, title, episodes left, newest episode
   - [x] Pull to refresh
-- [x] **On hold / Dropped** labels: hide a show from Progress and Calendar
+- [x] **On hold / Dropped** labels: hide a show from Up next and Calendar
       without touching Trakt history; watching it again clears the label
 - [x] **Calendar**: upcoming episodes for followed shows, grouped by day
 - [x] **Show page**: artwork, overview, network, status, Trakt rating,
@@ -50,14 +50,14 @@ what gets used daily stays, the rest is cut or deferred.
         share with shows
 - [x] In-app updates: the update banner downloads the release and opens
       Android's installer (no browser or Obtainium needed)
-- [x] **Movies**: Shows | Movies switch on Progress (to watch / coming soon)
+- [x] **Movies**: Shows | Movies switch on Up next (to watch / coming soon)
       and Library (watched / watchlist), movie pages (mark watched,
       watchlist, where to watch, director and cast), movies in Search, and
       watchlist releases in Calendar
 - [x] New-episode alerts: a notification when a new episode of a show
       you're caught up on airs (on hold / dropped left out), turned on in
       Settings. Scheduled with Android's alarm manager from the calendar
-      whenever Progress refreshes, so they fire with the app closed
+      whenever Up next refreshes, so they fire with the app closed
 - [x] **Updates without Obtainium**: on Android 12+ Nextep updates itself
       with no confirmation (after allowing it to install apps once): new
       versions download in the background and install when you leave the
@@ -68,8 +68,12 @@ what gets used daily stays, the rest is cut or deferred.
       since, totals (shows, episodes, movies, time), Settings, sign out
 - [x] Marking a movie, or an episode of a show, watched takes it off the
       watchlist
+- [x] **Redesign**: three themes (Neutral grey, Pure black, Screen glow);
+      Up next with the next episode on Screen Pal's TV, a Coming up
+      countdown and a caught-up screen; bottom sheets in place of the
+      system pickers; one icon set; bundled fonts; basic motion
 - [x] Home-screen widget: "Up next", the next four episodes (watchable
-      now first, then upcoming); updated whenever Progress refreshes,
+      now first, then upcoming); updated whenever Up next refreshes,
       tap to open Nextep
 
 ## Done from "Later"
@@ -89,7 +93,7 @@ Present in Showly, intentionally left out:
 - Spoiler settings, widget themes, date-format and most other settings
   (target: fewer than 10 settings)
 
-## Progress ordering
+## Up next ordering
 
 Implemented in [`nextep-core/src/progress.rs`](../crates/nextep-core/src/progress.rs):
 

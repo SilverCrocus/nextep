@@ -1,12 +1,14 @@
-//! Settings page: new-episode alerts, updates, and the AI provider and key
-//! for AI picks.
+//! Settings page: theme, new-episode alerts, updates, and the AI provider
+//! and key for AI picks.
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::{Deserialize, Serialize};
 
 use crate::api;
-use crate::app::nav;
+use crate::app::{PageBar, nav, on_page_scroll};
+use crate::icons::Icon;
+use crate::sheet::SheetSelect;
 
 #[derive(Clone, Deserialize)]
 pub struct AiSettings {
@@ -123,14 +125,34 @@ pub fn SettingsPage() -> impl IntoView {
         });
     };
 
+    let scrolled = RwSignal::new(false);
+    let thinking = Signal::derive(|| {
+        [
+            ("none", "Off (fastest, a few seconds)"),
+            ("low", "Low"),
+            ("high", "High"),
+            ("max", "Max (slowest, a minute or more)"),
+            ("", "Provider default"),
+        ]
+        .into_iter()
+        .map(|(v, l)| (v.to_string(), l.to_string()))
+        .collect::<Vec<_>>()
+    });
+    let model_options = Signal::derive(move || {
+        models
+            .get()
+            .into_iter()
+            .map(|m| (m.clone(), m))
+            .collect::<Vec<_>>()
+    });
+
     view! {
-        <div class="sheet">
-            <button class="back" aria-label="Back" on:click=move |_| nav.close()>
-                "←"
-            </button>
+        <div class="sheet" on:scroll=on_page_scroll(scrolled, 40.0)>
+            <PageBar title=Signal::derive(|| "Settings".to_string()) scrolled/>
             <div class="details list-page">
                 <h1 class="show-title">"Settings"</h1>
 
+                <ThemePicker/>
                 <Alerts/>
                 <Updates/>
 
@@ -166,51 +188,35 @@ pub fn SettingsPage() -> impl IntoView {
                     />
                 </label>
 
-                <label class="field">
+                // Not <label>s: a tap inside the open sheet would reach the field.
+                <div class="field">
                     <span class="field-label">"Model"</span>
                     {move || {
-                        let list = models.get();
-                        if list.is_empty() {
+                        if models.with(Vec::is_empty) {
                             view! {
                                 <input
                                     type="text"
                                     autocomplete="off"
+                                    aria-label="Model"
                                     prop:value=move || model.get()
                                     on:input=move |ev| model.set(event_target_value(&ev))
                                 />
                             }
                                 .into_any()
                         } else {
-                            view! {
-                                <select
-                                    prop:value=move || model.get()
-                                    on:change=move |ev| model.set(event_target_value(&ev))
-                                >
-                                    {list.into_iter().map(|m| {
-                                            let label = m.clone();
-                                            view! { <option value=m>{label}</option> }
-                                        }).collect_view()}
-                                </select>
-                            }
-                                .into_any()
+                            view! { <SheetSelect title="Model" value=model options=model_options/> }.into_any()
                         }
                     }}
-                </label>
+                </div>
 
-                <label class="field">
+                <div class="field">
                     <span class="field-label">"Thinking"</span>
-                    <select prop:value=move || effort.get() on:change=move |ev| effort.set(event_target_value(&ev))>
-                        <option value="none">"Off (fastest, a few seconds)"</option>
-                        <option value="low">"Low"</option>
-                        <option value="high">"High"</option>
-                        <option value="max">"Max (slowest, a minute or more)"</option>
-                        <option value="">"Provider default"</option>
-                    </select>
-                </label>
+                    <SheetSelect title="Thinking" value=effort options=thinking/>
+                </div>
 
                 <div class="actions">
                     <button class="pill" on:click=check disabled=move || busy.get()>"Check key"</button>
-                    <button class="pill on" on:click=save disabled=move || busy.get()>"Save"</button>
+                    <button class="pill solid" on:click=save disabled=move || busy.get()>"Save"</button>
                     {move || {
                         saved.get().is_some_and(|s| s.configured).then(|| {
                             view! {
@@ -227,6 +233,49 @@ pub fn SettingsPage() -> impl IntoView {
                     })
                 }}
             </div>
+        </div>
+    }
+}
+
+/// Neutral grey (default), Pure black or Screen glow. Saved on this phone and
+/// applied straight away.
+#[component]
+fn ThemePicker() -> impl IntoView {
+    let current = RwSignal::new(api::theme());
+    let options = [
+        ("neutral", "Neutral grey", "Default"),
+        ("black", "Pure black", "Best on OLED screens"),
+        ("glow", "Screen glow", "Screen Pal's TV, tinted indigo"),
+    ];
+    view! {
+        <h2 class="section">"Theme"</h2>
+        <div class="theme-options" role="radiogroup" aria-label="Theme">
+            {options
+                .into_iter()
+                .map(|(value, label, desc)| {
+                    view! {
+                        <button
+                            class="bs-option"
+                            class:selected=move || current.get() == value
+                            role="radio"
+                            aria-checked=move || (current.get() == value).to_string()
+                            on:click=move |_| {
+                                api::set_theme(value);
+                                current.set(value.to_string());
+                            }
+                        >
+                            <span class=format!("theme-swatch {value}")></span>
+                            <span class="bs-text">
+                                <span class="bs-label">{label}</span>
+                                <span class="bs-desc">{desc}</span>
+                            </span>
+                            <span class="bs-tick">
+                                {move || (current.get() == value).then(|| view! { <Icon name="check" size=20/> })}
+                            </span>
+                        </button>
+                    }
+                })
+                .collect_view()}
         </div>
     }
 }
@@ -270,13 +319,18 @@ fn Alerts() -> impl IntoView {
         <h2 class="section">"New episode alerts"</h2>
         <p class="hint small">
             "A notification when a new episode of a show you're caught up on airs. "
-            "They're scheduled when Progress refreshes, so open Nextep now and then to keep them coming."
+            "They're scheduled when Up next refreshes, so open Nextep now and then to keep them coming."
         </p>
-        <div class="actions">
-            <button class="pill" class:on=on disabled=move || busy.get() || view.with(Option::is_none) on:click=toggle>
-                {move || if on() { "✓ Alerts on" } else { "Turn on alerts" }}
-            </button>
-        </div>
+        <button
+            class="switch-row"
+            role="switch"
+            aria-checked=move || on().to_string()
+            disabled=move || busy.get() || view.with(Option::is_none)
+            on:click=toggle
+        >
+            <span>"Alerts"</span>
+            <span class="switch"></span>
+        </button>
         {move || {
             view.with(|v| v.as_ref().is_some_and(|v| v.enabled && !v.permitted))
                 .then(|| {
@@ -366,7 +420,7 @@ fn Updates() -> impl IntoView {
                         <p class="hint">{format!("Nextep {} is available.", release.version)}</p>
                         {url.map(|url| {
                             view! {
-                                <button class="pill on" on:click=move |_| install(url.clone())>
+                                <button class="pill solid" on:click=move |_| install(url.clone())>
                                     "Update now"
                                 </button>
                             }
@@ -378,11 +432,10 @@ fn Updates() -> impl IntoView {
         }}
         {move || note.get().map(|n| view! { <p class="hint small">{n}</p> })}
 
-        <div class="actions">
-            <button class="pill" class:on=move || auto.get() on:click=toggle_auto>
-                {move || if auto.get() { "✓ Update automatically" } else { "Update automatically" }}
-            </button>
-        </div>
+        <button class="switch-row" role="switch" aria-checked=move || auto.get().to_string() on:click=toggle_auto>
+            <span>"Update automatically"</span>
+            <span class="switch"></span>
+        </button>
         <p class="hint small">
             {move || match status.get() {
                 Some(s) if !s.allowed => {

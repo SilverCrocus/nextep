@@ -31,15 +31,15 @@ no server in between, and no ads or tracking.
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/progress.png" width="190" alt="Progress: upcoming episodes and shows in progress, each with a mark-watched button"><br><sub>Progress</sub></td>
-    <td align="center"><img src="docs/screenshots/show-page.png" width="190" alt="Show page with artwork, next episode, On hold and Dropped buttons, and where to watch"><br><sub>Show page</sub></td>
+    <td align="center"><img src="docs/screenshots/up-next.png" width="190" alt="Up next: the next episode playing on Screen Pal's TV, with Coming up and Watching below"><br><sub>Up next</sub></td>
+    <td align="center"><img src="docs/screenshots/show-page.png" width="190" alt="Show page with progress split by season, the next episode and where to watch"><br><sub>Show page</sub></td>
     <td align="center"><img src="docs/screenshots/calendar.png" width="190" alt="Calendar of upcoming episodes grouped by day"><br><sub>Calendar</sub></td>
     <td align="center"><img src="docs/screenshots/library.png" width="190" alt="Library grid of shows you're watching, with filters"><br><sub>Library</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/discover.png" width="190" alt="Discover rows with a match percentage on each poster"><br><sub>Discover, with match %</sub></td>
-    <td align="center"><img src="docs/screenshots/ai-picks.png" width="190" alt="AI picks for a mood, each with a match percentage and a reason"><br><sub>AI picks for a mood</sub></td>
-    <td align="center"><img src="docs/screenshots/movies.png" width="190" alt="Progress in Movies mode: watchlist movies to watch"><br><sub>Movies to watch</sub></td>
+    <td align="center"><img src="docs/screenshots/discover.png" width="190" alt="Discover: the AI mood box, then rows with a match signal under each poster"><br><sub>Discover, with match %</sub></td>
+    <td align="center"><img src="docs/screenshots/screen-glow.png" width="190" alt="Up next in the Screen glow theme: an indigo background and a slate-blue TV"><br><sub>Screen glow theme</sub></td>
+    <td align="center"><img src="docs/screenshots/movies.png" width="190" alt="Up next in Movies mode: watchlist movies to watch"><br><sub>Movies to watch</sub></td>
     <td align="center"><img src="docs/screenshots/movie-page.png" width="190" alt="Movie page with watchlist, add to list, where to watch, director and cast"><br><sub>Movie page</sub></td>
   </tr>
 </table>
@@ -62,21 +62,24 @@ parts that get used every day and drops the rest.
   pretends to be "coming soon". Everything else is ordered by what you
   watched last.
 - **Works with Stremio.** Stremio's Trakt add-on scrobbles what you watch to
-  Trakt, so Progress moves on by itself. Lists you make in Nextep are plain
+  Trakt, so Up next moves on by itself. Lists you make in Nextep are plain
   Trakt lists, so the add-on can show them in Stremio too.
 - **Labels that tidy up after themselves.** Put a show *On hold* or mark it
-  *Dropped* and it leaves Progress and Calendar. The label is saved on Trakt,
+  *Dropped* and it leaves Up next and Calendar. The label is saved on Trakt,
   so it survives a reinstall, and watching an episode again clears it.
 
 ## Features
 
-**Progress**
-- Three sections: **New episodes** (aired in the last 7 days),
-  **Upcoming** (airing in the next 30 days, only for shows you're caught up
-  on) and **Watching** (everything else with an episode waiting).
-- One tap on ✓ marks the next episode watched on Trakt.
-- Sort by recently watched, title, fewest left or newest episode. Pull to
-  refresh.
+**Up next**
+- The next thing to watch plays on Screen Pal's TV: the newest episode if
+  one aired this week, otherwise the show you watched last. One tap on ✓
+  marks it watched on Trakt.
+- Below it, **New this week** (aired in the last 7 days), **Coming up**
+  (airing in the next 30 days, only for shows you're caught up on, with a
+  countdown) and **Watching** (everything else with an episode waiting).
+- Sort Watching by recently watched, title, fewest left or newest episode.
+  Pull to refresh, and Screen Pal pops up as you pull.
+- With everything watched, the TV says you're caught up and what airs next.
 - A **Shows | Movies** switch: movies from your watchlist to watch, and ones
   coming soon.
 
@@ -87,7 +90,8 @@ parts that get used every day and drops the rest.
 
 **Show and movie pages**
 - Artwork, overview, runtime and Trakt rating.
-- Shows: network and status, seasons with your progress, single episodes to
+- Shows: network and status, your progress split by season, the next
+  episode, season tabs with an air date on every episode, single episodes to
   mark watched, and **Watching / On hold / Dropped**.
 - Movies: mark watched, watchlist, how many times you've seen it, director
   and cast.
@@ -106,7 +110,7 @@ parts that get used every day and drops the rest.
 **Discover**
 - Rows for shows (or movies) you haven't seen: *Picked for you*, *Because you
   watched …* your last three, *Recommended by Trakt* and *Trending*.
-- **Match %** on every poster from a small "would I like it?" model trained on
+- **Match %** under every poster, as signal bars, from a small "would I like it?" model trained on
   your own history, on the phone. Shows you finished or kept watching count
   as liked; dropped, on hold or abandoned ones don't. It weighs genres,
   network, decade, rating and episode length, and appears once there are
@@ -117,11 +121,16 @@ parts that get used every day and drops the rest.
   doesn't have or you've already seen are dropped. See
   [AI picks](#ai-picks-optional).
 
+**Themes**
+- **Neutral grey** (the default), **Pure black** for OLED screens, and
+  **Screen glow**, tinted like Screen Pal's TV. Pick one in Settings › Theme;
+  it's saved on the phone.
+
 **Also**
 - **Search** shows and movies and add them to your watchlist.
 - **New-episode alerts** (optional, in Settings): a notification when a new
   episode of a show you're caught up on airs. Shows on hold or dropped are
-  left out. Alerts are scheduled with Android whenever Progress refreshes, so
+  left out. Alerts are scheduled with Android whenever Up next refreshes, so
   they arrive with the app closed; open Nextep now and then to keep them
   coming.
 - **Profile**: your Trakt avatar, name and totals (shows, episodes, movies,
@@ -129,7 +138,7 @@ parts that get used every day and drops the rest.
   right of every tab.
 - **Home-screen widget**: *Up next* shows your next four episodes (what you
   can watch now first, then what's airing soon) and opens Nextep when
-  tapped. It's updated whenever Progress refreshes.
+  tapped. It's updated whenever Up next refreshes.
 - **Marking something watched** takes it off your watchlist.
 - **Works offline**: the last good result of each screen is saved on the
   phone.
@@ -232,12 +241,12 @@ Nextep is a Rust workspace with three parts:
 |------|--------------|
 | [`crates/nextep-core`](crates/nextep-core) | Platform-independent logic: Trakt and TMDB clients, models, progress ordering, On hold / Dropped labels, the taste model, AI picks, alert planning and the update check. No UI or Android code, so it's unit tested on any machine with `cargo test -p nextep-core`. |
 | [`src-tauri`](src-tauri) | The [Tauri 2](https://tauri.app) shell: the commands the UI calls, saved sign-in, settings and screen snapshots, notifications, and the in-app installer. The generated Android project lives in `src-tauri/gen/android` and is committed. |
-| [`src`](src) | The UI, written with [Leptos](https://leptos.dev) and compiled to WebAssembly by [Trunk](https://trunkrs.dev). One file per screen: `progress.rs`, `calendar.rs`, `discover.rs`, `library.rs`, `lists.rs`, `show.rs`, `movies.rs`, `search.rs`, `profile.rs`, `settings.rs`. |
+| [`src`](src) | The UI, written with [Leptos](https://leptos.dev) and compiled to WebAssembly by [Trunk](https://trunkrs.dev). One file per screen: `progress.rs` (Up next), `calendar.rs`, `discover.rs`, `library.rs`, `lists.rs`, `show.rs`, `movies.rs`, `search.rs`, `profile.rs`, `settings.rs`; `icons.rs` and `sheet.rs` hold the icon set and bottom sheets, and `styles.css` the three themes. |
 
 Each screen first shows the snapshot saved after its last successful load,
 then asks Trakt for fresh data. That's why Nextep opens instantly and still
-works offline. How Progress decides what goes where is written up in
-[docs/ROADMAP.md](docs/ROADMAP.md#progress-ordering).
+works offline. How Up next decides what goes where is written up in
+[docs/ROADMAP.md](docs/ROADMAP.md#up-next-ordering).
 
 ## Build from source
 
