@@ -19,8 +19,9 @@ pub fn PullToRefresh(on_refresh: Callback<()>, children: Children) -> impl IntoV
     view! {
         <div
             on:touchstart=move |ev: leptos::ev::TouchEvent| {
-                // Only a pull that starts with the page scrolled to the top.
-                let at_top = scroll_y() <= 0.0;
+                // Only a pull that starts with the page scrolled to the top,
+                // and not inside a bottom sheet.
+                let at_top = scroll_y() <= 0.0 && !in_sheet(ev.as_ref());
                 start.set_value(if at_top { touch_y(ev.as_ref()) } else { None });
             }
             on:touchmove=move |ev: leptos::ev::TouchEvent| {
@@ -36,13 +37,26 @@ pub fn PullToRefresh(on_refresh: Callback<()>, children: Children) -> impl IntoV
             }
             on:touchcancel=move |_| reset()
         >
+            // Screen Pal rises over the list as you pull, and wiggles once
+            // letting go would refresh.
             <div
                 class="ptr"
-                style=move || {
-                    format!("height: {}px; opacity: {}", pull.get(), (pull.get() / TRIGGER_PX).min(1.0))
+                class:ready=move || { pull.get() >= TRIGGER_PX }
+                style=move || format!("height: {}px", pull.get())
+                role="status"
+                aria-label=move || {
+                    if pull.get() >= TRIGGER_PX { "Release to refresh" } else if pull.get() > 0.0 { "Pull to refresh" } else { "" }
                 }
             >
-                {move || if pull.get() >= TRIGGER_PX { "Release to refresh" } else { "Pull to refresh" }}
+                <img
+                    class="ptr-pal"
+                    src="pal-peek.png"
+                    alt=""
+                    style=move || {
+                        let t = (pull.get() / TRIGGER_PX).min(1.0);
+                        format!("opacity: {t}; transform: translateY({}px)", (1.0 - t) * 40.0)
+                    }
+                />
             </div>
             {children()}
         </div>
@@ -55,6 +69,19 @@ fn touch_y(ev: &JsValue) -> Option<f64> {
     js_sys::Reflect::get(&first, &"clientY".into())
         .ok()?
         .as_f64()
+}
+
+/// The touch started inside an open bottom sheet.
+fn in_sheet(ev: &JsValue) -> bool {
+    let Some(target) = js_sys::Reflect::get(ev, &"target".into()).ok() else {
+        return false;
+    };
+    let Ok(closest) = js_sys::Reflect::get(&target, &"closest".into()) else {
+        return false;
+    };
+    js_sys::Function::from(closest)
+        .call1(&target, &".bs-root".into())
+        .is_ok_and(|el| !el.is_null() && !el.is_undefined())
 }
 
 fn scroll_y() -> f64 {

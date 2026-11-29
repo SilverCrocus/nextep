@@ -190,6 +190,9 @@ pub struct Item {
     pub completed: u32,
     pub next_episode: Option<Episode>,
     pub poster: Option<String>,
+    /// Wide artwork for the Up next card.
+    #[serde(default)]
+    pub backdrop: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -446,6 +449,13 @@ pub fn copy_to_clipboard(text: &str) {
     }
 }
 
+/// Hides the on-screen keyboard by blurring the focused field.
+pub fn blur_active() {
+    if let Some(el) = global("document").and_then(|doc| get(&doc, "activeElement")) {
+        call_method(&el, "blur", &[]);
+    }
+}
+
 /// Adds a history entry so Android's back gesture closes an overlay.
 pub fn push_history() {
     if let Some(history) = global("history") {
@@ -499,6 +509,27 @@ pub fn save_pref(key: &str, value: &str) {
     }
 }
 
+/// The colour theme: "neutral" (default), "black" or "glow". Saved on this
+/// phone.
+pub fn theme() -> String {
+    match load_pref("theme").as_deref() {
+        Some(t @ ("black" | "glow")) => t.to_string(),
+        _ => "neutral".to_string(),
+    }
+}
+
+/// Applies a theme to the page (`<html data-theme>`) and remembers it.
+pub fn set_theme(name: &str) {
+    save_pref("theme", name);
+    apply_theme(name);
+}
+
+pub fn apply_theme(name: &str) {
+    if let Some(root) = global("document").and_then(|doc| get(&doc, "documentElement")) {
+        call_method(&root, "setAttribute", &["data-theme".into(), name.into()]);
+    }
+}
+
 /// Country for streaming availability, from the device language ("en-AU"
 /// → "AU"). Falls back to the US.
 pub fn region() -> String {
@@ -541,6 +572,30 @@ pub fn short_time(iso: &str) -> String {
     date(iso)
         .to_locale_time_string_with_options(&language(), &opts)
         .into()
+}
+
+/// "Sun 29 Nov" for today, for the Up next heading.
+pub fn today_label() -> String {
+    let opts = options(&[("weekday", "short"), ("day", "numeric"), ("month", "short")]);
+    js_sys::Date::new_0()
+        .to_locale_date_string(&language(), &opts)
+        .as_string()
+        .unwrap_or_default()
+}
+
+/// Whole local days from today until `iso` (0 today, 1 tomorrow).
+pub fn days_until(iso: &str) -> i64 {
+    let midnight = |d: js_sys::Date| {
+        js_sys::Date::new_with_year_month_day(
+            d.get_full_year(),
+            d.get_month() as i32,
+            d.get_date() as i32,
+        )
+        .get_time()
+    };
+    let then = midnight(date(iso));
+    let today = midnight(js_sys::Date::new_0());
+    ((then - today) / 86_400_000.0).round() as i64
 }
 
 /// Local calendar day as a sortable number (yyyymmdd).

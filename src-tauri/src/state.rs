@@ -317,6 +317,7 @@ impl AppState {
         let artwork = self.artwork.lock().await;
         for item in &mut items {
             item.poster = artwork.poster_url(item.show.ids.tmdb, Size::Thumb);
+            item.backdrop = artwork.backdrop_url(item.show.ids.tmdb);
         }
         drop(artwork);
 

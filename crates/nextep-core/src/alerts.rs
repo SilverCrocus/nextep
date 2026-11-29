@@ -93,6 +93,7 @@ mod tests {
             last_watched_at: None,
             next_episode: None,
             poster: None,
+            backdrop: None,
         }
     }
 

@@ -6,7 +6,7 @@ use leptos::task::spawn_local;
 use serde::{Deserialize, Serialize};
 
 use crate::api;
-use crate::app::nav;
+use crate::app::{PageBar, nav, on_page_scroll};
 use crate::library::format_count;
 
 #[derive(Clone, Deserialize)]
@@ -57,11 +57,11 @@ pub fn ProfilePage() -> impl IntoView {
         })
     };
 
+    let scrolled = RwSignal::new(false);
+
     view! {
-        <div class="sheet">
-            <button class="back" aria-label="Back" on:click=move |_| nav.close()>
-                "←"
-            </button>
+        <div class="sheet" on:scroll=on_page_scroll(scrolled, 40.0)>
+            <PageBar title=Signal::derive(|| "Profile".to_string()) scrolled/>
             <div class="details list-page">
                 {move || error.get().map(|e| view! { <p class="warn">{e}</p> })}
                 {move || match data.get() {

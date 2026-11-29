@@ -171,6 +171,7 @@ mod tests {
             last_watched_at: Some(now() - Duration::days(watched_days_ago)),
             next_episode: None,
             poster: None,
+            backdrop: None,
         }
     }
 

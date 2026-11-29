@@ -6,9 +6,10 @@ use leptos::task::spawn_local;
 use serde::Serialize;
 
 use crate::api::{self, MovieCard, MovieDetails, MoviesView};
-use crate::app::{PagePreview, Poster, Preview, nav};
-use crate::lists::ListPicker;
-use crate::show::capitalize;
+use crate::app::{PageBar, PagePreview, Poster, Preview, nav, on_page_scroll};
+use crate::icons::Icon;
+use crate::lists::ListSheet;
+use crate::show::{WatchOn, capitalize};
 
 /// Loads the movie lists (saved copy first, then fresh) and reloads on
 /// changes and pull-to-refresh.
@@ -138,7 +139,7 @@ fn MovieRow(movie: MovieCard, on_watched: Option<Callback<u64>>) -> impl IntoVie
             {on_watched.map(|cb| {
                 view! {
                     <button class="check" aria-label="Mark watched" on:click=move |_| cb.run(id)>
-                        "✓"
+                        <Icon name="check" size=20/>
                     </button>
                 }
             })}
@@ -271,12 +272,19 @@ pub fn MoviePage(movie_id: u64) -> impl IntoView {
         });
     };
 
+    let scrolled = RwSignal::new(false);
+    let lists_open = RwSignal::new(false);
+    let bar_preview = preview.clone();
+    let title = Signal::derive(move || {
+        data.with(|d| d.as_ref().and_then(|d| d.movie.title.clone()))
+            .or_else(|| bar_preview.as_ref().map(|p| p.title.clone()))
+            .unwrap_or_default()
+    });
+
     view! {
-        <div class="sheet">
-            <button class="back" aria-label="Back" on:click=move |_| nav.close()>
-                "←"
-            </button>
-            {move || error.get().map(|e| view! { <p class="warn pad">{e}</p> })}
+        <div class="sheet" on:scroll=on_page_scroll(scrolled, 200.0)>
+            <PageBar title scrolled/>
+            {move || error.get().map(|e| view! { <p class="warn pad" style="margin-top: 64px">{e}</p> })}
             {move || match data.get() {
                 None => view! { <PagePreview preview=preview.clone()/> }.into_any(),
                 Some(d) => {
@@ -292,7 +300,7 @@ pub fn MoviePage(movie_id: u64) -> impl IntoView {
                     .filter(|s| !s.is_empty())
                     .collect::<Vec<_>>()
                     .join(" · ");
-                    let rating = movie.rating.filter(|r| *r > 0.0).map(|r| format!("★ {r:.1}"));
+                    let rating = movie.rating.filter(|r| *r > 0.0).map(|r| format!("{r:.1}"));
                     let status = match (d.plays, d.last_watched_at.as_deref()) {
                         (0, _) if !d.released => match &movie.released {
                             Some(date) => format!("Out {}", api::short_date(&format!("{date}T12:00:00Z"))),
@@ -310,45 +318,47 @@ pub fn MoviePage(movie_id: u64) -> impl IntoView {
                         </div>
                         <div class="details">
                             <h1 class="show-title">{movie.title.clone().unwrap_or_default()}</h1>
-                            <p class="meta">{meta}</p>
-                            {rating.map(|r| view! { <p class="rating">{r}</p> })}
-                            {movie.tagline.clone().filter(|t| !t.is_empty()).map(|t| view! { <p class="hint">{t}</p> })}
-                            <p class="progress-line">{status}</p>
-                            <div class="actions">
+                            <div class="meta-line">
+                                {rating
+                                    .map(|r| {
+                                        view! {
+                                            <span class="rating">
+                                                <Icon name="star" size=12/>
+                                                {r}
+                                            </span>
+                                        }
+                                    })}
+                                <span>{meta}</span>
+                            </div>
+                            {movie.tagline.clone().filter(|t| !t.is_empty()).map(|t| view! { <p class="tagline">{t}</p> })}
+                            <p class="status-hint">{status}</p>
+                            <div class="action-row">
                                 {d.released
                                     .then(|| {
                                         view! {
-                                            <button class="pill on" on:click=watched disabled=move || busy.get()>
-                                                {if d.plays > 0 { "✓ Watched again" } else { "✓ Mark watched" }}
+                                            <button class="action-btn watch" on:click=watched disabled=move || busy.get()>
+                                                <Icon name="check" size=18/>
+                                                <span>{if d.plays > 0 { "Watched again" } else { "Mark watched" }}</span>
                                             </button>
                                         }
                                     })}
-                                <button class="pill" class:on=d.on_watchlist on:click=toggle_watchlist disabled=move || busy.get()>
-                                    {if d.on_watchlist { "✓ On your watchlist" } else { "+ Watchlist" }}
+                                <button
+                                    class="action-btn"
+                                    class:on=d.on_watchlist
+                                    aria-pressed=d.on_watchlist.to_string()
+                                    on:click=toggle_watchlist
+                                    disabled=move || busy.get()
+                                >
+                                    <Icon name=if d.on_watchlist { "check" } else { "plus" } size=18/>
+                                    <span>"Watchlist"</span>
+                                </button>
+                                <button class="action-btn" aria-label="Add to list" on:click=move |_| lists_open.set(true)>
+                                    <Icon name="list-plus" size=18/>
+                                    <span>"List"</span>
                                 </button>
                             </div>
-                            <ListPicker id=movie_id movie=true/>
                             {movie.overview.clone().map(|o| view! { <p class="overview">{o}</p> })}
-                            {(!d.streaming.is_empty())
-                                .then(|| {
-                                    view! {
-                                        <h2 class="section">"Where to watch"</h2>
-                                        <div class="providers">
-                                            {d.streaming
-                                                .into_iter()
-                                                .map(|p| {
-                                                    view! {
-                                                        <span class="provider">
-                                                            {p.logo.map(|src| view! { <img src=src alt=""/> })}
-                                                            {p.name}
-                                                        </span>
-                                                    }
-                                                })
-                                                .collect_view()}
-                                        </div>
-                                        <p class="hint small">"Streaming data from JustWatch"</p>
-                                    }
-                                })}
+                            <WatchOn providers=d.streaming/>
                             {(!d.directors.is_empty())
                                 .then(|| view! { <p class="meta credits">{format!("Directed by {}", d.directors.join(", "))}</p> })}
                             {(!d.cast.is_empty())
@@ -358,6 +368,7 @@ pub fn MoviePage(movie_id: u64) -> impl IntoView {
                     .into_any()
                 }
             }}
+            <ListSheet open=lists_open id=movie_id movie=true/>
         </div>
     }
 }

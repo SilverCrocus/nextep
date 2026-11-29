@@ -20,6 +20,9 @@ pub struct ProgressItem {
     /// Poster image URL, filled in by the app from TMDB.
     #[serde(default)]
     pub poster: Option<String>,
+    /// Wide backdrop image URL, filled in by the app from TMDB.
+    #[serde(default)]
+    pub backdrop: Option<String>,
 }
 
 impl ProgressItem {
@@ -33,6 +36,7 @@ impl ProgressItem {
             last_watched_at: progress.last_watched_at.max(watched.last_watched_at),
             next_episode: progress.next_episode,
             poster: None,
+            backdrop: None,
         }
     }
 
@@ -213,6 +217,7 @@ mod tests {
                 ..Default::default()
             }),
             poster: None,
+            backdrop: None,
         }
     }
 

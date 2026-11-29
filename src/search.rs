@@ -5,6 +5,7 @@ use serde::Serialize;
 
 use crate::api::{self, SearchItem};
 use crate::app::{Poster, Preview, nav};
+use crate::icons::Icon;
 
 /// Search Trakt for shows; open one or add it to the watchlist.
 #[component]
@@ -61,7 +62,7 @@ pub fn SearchPage() -> impl IntoView {
         <div class="sheet search">
             <div class="search-bar">
                 <button class="icon" aria-label="Back" on:click=move |_| nav.close()>
-                    "←"
+                    <Icon name="back" size=20/>
                 </button>
                 <input
                     node_ref=input
@@ -86,8 +87,8 @@ pub fn SearchPage() -> impl IntoView {
                 {move || error.get().map(|e| view! { <p class="warn">{e}</p> })}
                 {move || match results.get() {
                     None if searching.get() => view! { <p class="hint">"Searching…"</p> }.into_any(),
-                    None => view! { <p class="hint">"Find a show to add to your watchlist."</p> }.into_any(),
-                    Some(items) if items.is_empty() => view! { <p class="hint">"No shows found."</p> }.into_any(),
+                    None => view! { <p class="hint">"Find a show or movie to open or add to your watchlist."</p> }.into_any(),
+                    Some(items) if items.is_empty() => view! { <p class="hint">"Nothing found."</p> }.into_any(),
                     Some(items) => view! {
                         <ul class="list">
                             {items.into_iter().map(|item| view! { <SearchRow item/> }).collect_view()}
@@ -167,7 +168,12 @@ fn SearchRow(item: SearchItem) -> impl IntoView {
                             disabled=move || busy.get()
                             on:click=toggle
                         >
-                            {move || if on_watchlist.get() { "✓ Watchlist" } else { "+ Watchlist" }}
+                            {move || {
+                                view! {
+                                    <Icon name=if on_watchlist.get() { "check" } else { "plus" } size=16/>
+                                    "Watchlist"
+                                }
+                            }}
                         </button>
                     }
                 })}

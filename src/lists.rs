@@ -7,7 +7,9 @@ use leptos::task::spawn_local;
 use serde::Serialize;
 
 use crate::api::{self, ItemListEntry, ListDetail, ListSummary, ListsView};
-use crate::app::{Poster, Preview, nav};
+use crate::app::{PageBar, Poster, Preview, nav, on_page_scroll};
+use crate::icons::Icon;
+use crate::sheet::BottomSheet;
 
 /// The Lists group in Library.
 #[component]
@@ -129,7 +131,9 @@ fn ListRow(list: ListSummary) -> impl IntoView {
                     <span class="show">{list.name}</span>
                     <span class="meta">{note}</span>
                 </span>
-                <span class="chevron">"›"</span>
+                <span class="chevron">
+                    <Icon name="chevron-right" size=18/>
+                </span>
             </button>
         </li>
     }
@@ -174,7 +178,7 @@ fn NewListForm(on_created: Callback<ListSummary>) -> impl IntoView {
                 prop:value=move || name.get()
                 on:input=move |ev| name.set(event_target_value(&ev))
             />
-            <button class="pill" type="submit" disabled=move || busy.get() || name.get().trim().is_empty()>
+            <button class="pill solid" type="submit" disabled=move || busy.get() || name.get().trim().is_empty()>
                 "Create"
             </button>
         </form>
@@ -231,11 +235,14 @@ pub fn ListPage(list_id: u64) -> impl IntoView {
         });
     });
 
+    let scrolled = RwSignal::new(false);
+    let title = Signal::derive(move || {
+        data.with(|d| d.as_ref().map(|d| d.list.name.clone()).unwrap_or_default())
+    });
+
     view! {
-        <div class="sheet">
-            <button class="back" aria-label="Back" on:click=move |_| nav.close()>
-                "←"
-            </button>
+        <div class="sheet" on:scroll=on_page_scroll(scrolled, 40.0)>
+            <PageBar title scrolled/>
             <div class="details list-page">
                 {move || error.get().map(|e| view! { <p class="warn">{e}</p> })}
                 {move || match data.get() {
@@ -291,7 +298,7 @@ pub fn ListPage(list_id: u64) -> impl IntoView {
                                                                     aria-label="Remove from list"
                                                                     on:click=move |_| remove.run((id, movie))
                                                                 >
-                                                                    "✕"
+                                                                    <Icon name="close" size=18/>
                                                                 </button>
                                                             }
                                                         })
@@ -412,13 +419,12 @@ fn ListActions(
     }
 }
 
-/// "Add to list" on a show or movie page: the user's lists with a tick for
-/// each one containing it, plus a quick "new list". `id` is the show's, or
-/// with `movie` the movie's.
+/// "Add to list" on a show or movie page: a sheet of the user's lists with a
+/// tick for each one containing it, plus a quick "new list". `id` is the
+/// show's, or with `movie` the movie's.
 #[component]
-pub fn ListPicker(id: u64, #[prop(optional)] movie: bool) -> impl IntoView {
+pub fn ListSheet(open: RwSignal<bool>, id: u64, #[prop(optional)] movie: bool) -> impl IntoView {
     let nav = nav();
-    let open = RwSignal::new(false);
     let entries = RwSignal::new(None::<Vec<ItemListEntry>>);
     let error = RwSignal::new(None::<String>);
 
@@ -466,48 +472,38 @@ pub fn ListPicker(id: u64, #[prop(optional)] movie: bool) -> impl IntoView {
         toggle(list.id, true);
     });
 
+    // Fresh each time it opens.
+    Effect::new(move |_| {
+        if open.get() {
+            load();
+        }
+    });
+
     view! {
-        <button
-            class="pill wide"
-            class:on=move || open.get()
-            on:click=move |_| {
-                let now_open = !open.get_untracked();
-                open.set(now_open);
-                if now_open {
-                    load();
-                }
-            }
-        >
-            {move || if open.get() { "Close lists" } else { "Add to list" }}
-        </button>
-        {move || {
-            open.get()
-                .then(|| {
-                    view! {
-                        <div class="picker">
-                            {move || error.get().map(|e| view! { <p class="warn">{e}</p> })}
-                            {move || match entries.get() {
-                                None => view! { <p class="hint">"Loading…"</p> }.into_any(),
-                                Some(list) => list
-                                    .into_iter()
-                                    .map(|entry| {
-                                        let id = entry.id;
-                                        let on = entry.contains;
-                                        view! {
-                                            <button class="pick" class:on=on on:click=move |_| toggle(id, !on)>
-                                                <span class="tick">{if on { "✓" } else { "" }}</span>
-                                                {entry.name}
-                                            </button>
-                                        }
-                                    })
-                                    .collect_view()
-                                    .into_any(),
-                            }}
-                            <NewListForm on_created/>
-                        </div>
-                    }
-                })
-        }}
+        <BottomSheet open title="Add to list">
+            <div class="picker">
+                {move || error.get().map(|e| view! { <p class="warn">{e}</p> })}
+                {move || match entries.get() {
+                    None => view! { <p class="hint">"Loading…"</p> }.into_any(),
+                    Some(list) if list.is_empty() => view! { <p class="hint">"No lists yet. Name one below."</p> }.into_any(),
+                    Some(list) => list
+                        .into_iter()
+                        .map(|entry| {
+                            let id = entry.id;
+                            let on = entry.contains;
+                            view! {
+                                <button class="pick" class:on=on aria-pressed=on.to_string() on:click=move |_| toggle(id, !on)>
+                                    <span class="tick">{on.then(|| view! { <Icon name="check" size=16/> })}</span>
+                                    {entry.name}
+                                </button>
+                            }
+                        })
+                        .collect_view()
+                        .into_any(),
+                }}
+                <NewListForm on_created/>
+            </div>
+        </BottomSheet>
     }
 }
 

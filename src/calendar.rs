@@ -18,12 +18,12 @@ enum Mode {
 pub fn Calendar() -> impl IntoView {
     let mode = RwSignal::new(Mode::Upcoming);
     view! {
-        <div class="chips">
+        <div class="segmented calendar-switch">
             {[(Mode::Upcoming, "Upcoming"), (Mode::History, "History")]
                 .into_iter()
                 .map(|(m, label)| {
                     view! {
-                        <button class="chip" class:active=move || mode.get() == m on:click=move |_| mode.set(m)>
+                        <button class:active=move || mode.get() == m on:click=move |_| mode.set(m)>
                             {label}
                         </button>
                     }

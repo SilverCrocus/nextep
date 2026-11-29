@@ -3,8 +3,17 @@ use leptos::task::spawn_local;
 use serde::Serialize;
 
 use crate::api::{self, AiPick, DiscoverItem, DiscoverView};
-use crate::app::{Media, Poster, Preview, nav};
+use crate::app::{Media, MediaSwitch, Poster, Preview, nav};
+use crate::icons::{Icon, MatchSignal};
 use crate::settings::load_ai_settings;
+
+/// Quick moods under the AI box; tapping one asks straight away.
+const MOODS: [&str; 4] = [
+    "Mind-bending",
+    "Feel-good",
+    "Edge of my seat",
+    "Laugh out loud",
+];
 
 /// Shows (or movies) you haven't watched, in shelves: picked by the
 /// on-device taste model, related to what you watched last, Trakt's picks,
@@ -81,6 +90,7 @@ pub fn Discover() -> impl IntoView {
 
     view! {
         <AskAi/>
+        <MediaSwitch/>
         {move || error.get().map(|e| view! { <p class="warn">{e}</p> })}
         {move || match data.get() {
             None => {
@@ -88,33 +98,44 @@ pub fn Discover() -> impl IntoView {
                     Media::Shows => "Finding shows for you…",
                     Media::Movies => "Finding movies for you…",
                 };
-                view! { <p class="hint">{what}</p> }.into_any()
+                view! {
+                    <p class="hint small" role="status">{what}</p>
+                    {(0..2)
+                        .map(|_| {
+                            view! {
+                                <div class="skel skel-line" style="width: 45%; height: 16px; margin: 26px 0 12px" aria-hidden="true"></div>
+                                <div class="skel-shelf" aria-hidden="true">
+                                    {(0..4).map(|_| view! { <div class="skel skel-poster"></div> }).collect_view()}
+                                </div>
+                            }
+                        })
+                        .collect_view()}
+                }
+                .into_any()
             }
-            Some(v) => view! {
-                {(v.learned_from > 0)
-                    .then(|| {
-                        view! {
-                            <p class="hint small">
-                                {format!(
-                                    "Match % comes from a model of your taste, learned on this phone from {} shows you finished or dropped.",
-                                    v.learned_from,
-                                )}
-                            </p>
-                        }
-                    })}
-                {v.rows
-                    .into_iter()
-                    .map(|row| {
-                        view! {
-                            <h2 class="section">{row.title}</h2>
-                            <div class="shelf">
-                                {row.items.into_iter().map(|item| view! { <ShelfCard item/> }).collect_view()}
-                            </div>
-                        }
-                    })
-                    .collect_view()}
+            Some(v) => {
+                // The match % model learns from finished and dropped shows.
+                let note = (v.learned_from > 0).then(|| format!("Learned from {} shows", v.learned_from));
+                view! {
+                    {v.rows
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, row)| {
+                            let note = if i == 0 { note.clone() } else { None };
+                            view! {
+                                <div class="section-row">
+                                    <h2 class="section">{row.title}</h2>
+                                    {note.map(|n| view! { <span class="section-note">{n}</span> })}
+                                </div>
+                                <div class="shelf">
+                                    {row.items.into_iter().map(|item| view! { <ShelfCard item/> }).collect_view()}
+                                </div>
+                            }
+                        })
+                        .collect_view()}
+                }
+                .into_any()
             }
-            .into_any(),
         }}
     }
 }
@@ -133,10 +154,17 @@ fn ShelfCard(item: DiscoverItem) -> impl IntoView {
     };
     view! {
         <button class="card shelf-card" on:click=open>
-            <div class="poster-wrap">
-                <Poster src=item.poster/>
-                {item.match_pct.map(|pct| view! { <span class="match">{format!("{pct}%")}</span> })}
-            </div>
+            <Poster src=item.poster/>
+            {item
+                .match_pct
+                .map(|pct| {
+                    view! {
+                        <span class="match-line">
+                            <MatchSignal pct/>
+                            {format!("{pct}%")}
+                        </span>
+                    }
+                })}
             <span class="card-title">{item.title}</span>
             <span class="card-note">{item.year.map(|y| y.to_string()).unwrap_or_default()}</span>
         </button>
@@ -188,6 +216,7 @@ fn AskAi() -> impl IntoView {
             movies: bool,
         }
         let text = mood.get_untracked();
+        api::blur_active();
         let media = nav.media.get_untracked();
         if text.trim().is_empty() || asking.get_untracked() {
             return;
@@ -224,23 +253,35 @@ fn AskAi() -> impl IntoView {
         });
     };
 
+    let head = || {
+        view! {
+            <div class="mood-head">
+                <Icon name="sparkle" size=18/>
+                <h2>"What are you in the mood for?"</h2>
+            </div>
+        }
+    };
+
     move || {
         match configured.get() {
         None => ().into_any(),
         Some(false) => view! {
-            <div class="ai-box">
-                <p class="show">"AI picks"</p>
+            <div class="mood">
+                {head()}
                 <p class="hint small">
-                    "Describe a mood and an AI suggests shows or movies for you and says why. Add a DeepSeek (or other OpenAI-compatible) API key to turn it on."
+                    "Describe a mood and an AI suggests shows or movies and says why. Add a DeepSeek (or other OpenAI-compatible) API key to turn it on."
                 </p>
-                <button class="pill" on:click=move |_| nav.open_settings()>"Add a key in Settings"</button>
+                <div>
+                    <button class="pill solid" on:click=move |_| nav.open_settings()>"Add a key in Settings"</button>
+                </div>
             </div>
         }
         .into_any(),
         Some(true) => view! {
-            <div class="ai-box">
+            <div class="mood">
+                {head()}
                 <form
-                    class="inline-form"
+                    class="mood-form"
                     on:submit=move |ev| {
                         ev.prevent_default();
                         ask();
@@ -249,16 +290,53 @@ fn AskAi() -> impl IntoView {
                     <input
                         type="text"
                         enterkeyhint="send"
-                        placeholder="What are you in the mood for?"
+                        aria-label="Describe a mood"
+                        placeholder="Something cosy, short episodes…"
                         prop:value=move || mood.get()
                         on:input=move |ev| mood.set(event_target_value(&ev))
                     />
-                    <button class="pill on" type="submit" disabled=move || asking.get() || mood.get().trim().is_empty()>
+                    <button
+                        class="mood-send"
+                        class:busy=move || asking.get()
+                        type="submit"
+                        aria-label="Ask for picks"
+                        disabled=move || asking.get() || mood.get().trim().is_empty()
+                    >
                         {move || {
-                            if asking.get() { format!("Thinking… {}s", elapsed.get()) } else { "Ask AI".to_string() }
+                            if asking.get() {
+                                view! { <span>{format!("{}s", elapsed.get())}</span> }.into_any()
+                            } else {
+                                view! { <Icon name="send" size=20/> }.into_any()
+                            }
                         }}
                     </button>
                 </form>
+                {move || {
+                    (picks.with(Option::is_none) && !asking.get())
+                        .then(|| {
+                            view! {
+                                <div class="mood-chips">
+                                    {MOODS
+                                        .into_iter()
+                                        .map(|m| {
+                                            view! {
+                                                <button
+                                                    class="mood-chip"
+                                                    on:click=move |_| {
+                                                        mood.set(m.to_string());
+                                                        ask();
+                                                    }
+                                                >
+                                                    {m}
+                                                </button>
+                                            }
+                                        })
+                                        .collect_view()}
+                                </div>
+                            }
+                        })
+                }}
+                {move || asking.get().then(|| view! { <p class="hint small" role="status">"Thinking it over…"</p> })}
                 {move || error.get().map(|e| view! { <p class="warn">{e}</p> })}
                 {move || {
                     picks.get().map(|list| {
@@ -280,14 +358,7 @@ fn AskAi() -> impl IntoView {
 fn AiPickRow(pick: AiPick) -> impl IntoView {
     let nav = nav();
     let (id, movie) = (pick.id, pick.movie);
-    let meta = [
-        pick.year.map(|y| y.to_string()),
-        pick.match_pct.map(|m| format!("{m}% match")),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" · ");
+    let year = pick.year.map(|y| y.to_string()).unwrap_or_default();
     let preview = Preview::new(&pick.title, &pick.poster);
     view! {
         <li class="row">
@@ -304,7 +375,10 @@ fn AiPickRow(pick: AiPick) -> impl IntoView {
                 <Poster src=pick.poster class="thumb"/>
                 <div class="info">
                     <p class="show">{pick.title}</p>
-                    <p class="meta">{meta}</p>
+                    <p class="meta match-line">
+                        {pick.match_pct.map(|pct| view! { <MatchSignal pct/> {format!("{pct}%")} })}
+                        <span style="color: var(--muted)">{year}</span>
+                    </p>
                     <p class="reason">{pick.reason}</p>
                 </div>
             </div>
